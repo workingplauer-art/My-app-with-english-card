@@ -9,6 +9,7 @@ import { useLearning, getTodayCount } from '../store/learningStore';
 import { SETS, getTranslation } from '../data/sets';
 import { colors } from '../constants/colors';
 import { wordsLabel } from '../utils/plural';
+import { AlignJustify } from 'lucide-react-native';
 
 const ALL_WORDS = SETS.flatMap((set) => set.words.map((w) => ({ ...w, setId: set.id, setTitle: set.title })));
 
@@ -40,8 +41,8 @@ export default function HomePage({ navigation }) {
       </AppCard>
 
       <View style={{ alignItems: 'center', marginBottom: 24 }}>
-        <View style={s.wantPill}><Text style={s.wantText}>Хотите начать?</Text></View>
-        <AppButton title="Карточки" size="lg" onPress={() => navigation.navigate('Cards')} style={{ width: '88%', marginTop: 12 }} />
+        <View style={s.wantPill }><Text style={s.wantText}>Хотите начать?</Text></View>
+        <AppButton title="Карточки" size="large" onPress={() => navigation.navigate('Cards')} style={{ width: '88%', marginTop: 15, justifyContent:'center', alignSelf:'center' }} />
       </View>
 
       <AppCard tone="dark" noBorder padded={false} onPress={() => navigation.navigate('Set', { setId: wod.setId })} style={{ height: 200, overflow: 'hidden', justifyContent: 'flex-end' }}>
@@ -69,7 +70,7 @@ const s = StyleSheet.create({
   progressBg: { height: 6, backgroundColor: colors.BORDER, borderRadius: 6, overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: colors.PRIMARY, borderRadius: 6 },
   message: { fontSize: 18, lineHeight: 26, color: colors.PRIMARY_DEEP, fontWeight: '600' },
-  wantPill: { width: '100%', borderWidth: 1, borderColor: colors.BORDER, borderRadius: 16, paddingVertical: 8, backgroundColor: colors.WHITE },
+  wantPill: { width: '60%', borderWidth: 6, borderColor: colors.BORDER, borderRadius: 32, paddingVertical: 3, backgroundColor: colors.WHITE, boxShadow: '0 0 15px rgb(0, 0, 0);'},
   wantText: { textAlign: 'center', fontSize: 22, color: colors.AMBER_INK, fontWeight: '600' },
   circleA: { position: 'absolute', width: 200, height: 200, borderRadius: 100, backgroundColor: 'rgba(255,255,255,0.06)', top: -70, right: -50 },
   circleB: { position: 'absolute', width: 130, height: 130, borderRadius: 65, backgroundColor: 'rgba(122,90,248,0.25)', top: 30, right: 40 },
