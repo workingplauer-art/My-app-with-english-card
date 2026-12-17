@@ -1,263 +1,160 @@
-import React, { useState } from 'react';
-import {
- View,
- Text,
- StyleSheet,
- ScrollView,
- TouchableOpacity,
- Switch,
- Alert,
-} from 'react-native';
+/**
+ * Настройки по скетчу: языковая карточка, «Обучение» (цель → экран DailyGoal,
+ * язык → AppBottomSheet, звук), «Уведомления», сброс прогресса через AppModal
+ * с возможностью отмены. Alert не используется — экран работает и на web.
+ */
+import React, { useEffect, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import AppButton from '../components/ui/AppButton';
+import AppCard from '../components/ui/AppCard';
+import AppBottomSheet from '../components/ui/AppBottomSheet';
+import AppModal from '../components/ui/AppModal';
+import { LANGUAGES, languageLabel } from '../data/sets';
+import { useLearning, setGoal, setLanguage, setSound, setReminders, resetProgress, undoReset } from '../store/learningStore';
+import { colors } from '../constants/colors';
 
-import {
- BookOpen,
- RotateCw,
- Languages,
- Volume2,
- Bell,
- ChevronRight,
-} from 'lucide-react-native';
-
-export default function SettingsPage() {
- const [soundEnabled, setSoundEnabled] = useState(true);
- const [remindersEnabled, setRemindersEnabled] = useState(true);
-
- const showGoalOptions = () => {
- Alert.alert(
- 'Дневная цель',
- 'Выберите количество слов в день',
- [
- { text: '5 слов', onPress: () => {} },
- { text: '10 слов', onPress: () => {} },
- { text: '15 слов', onPress: () => {} },
- { text: 'Отмена', style: 'cancel' },
- ]
- );
- };
-
- const showLanguageOptions = () => {
- Alert.alert(
- 'Язык перевода',
- 'Выберите язык',
- [
- { text: 'Русский', onPress: () => {} },
- { text: 'Английский', onPress: () => {} },
- { text: 'Испанский', onPress: () => {} },
- { text: 'Отмена', style: 'cancel' },
- ]
- );
- };
-
- return (
- <ScrollView
- style={styles.container}
- contentContainerStyle={styles.content}
- showsVerticalScrollIndicator={false}
- >
- <Text style={styles.title}>Настройки</Text>
-
- {/* Английский язык */}
- <TouchableOpacity
- style={styles.languageCard}
- activeOpacity={0.75}
- >
- <View style={styles.iconBox}>
- <BookOpen size={23} color="#414D91" />
- </View>
-
- <View style={styles.rowInfo}>
- <Text style={styles.rowTitle}>Английский язык</Text>
- <Text style={styles.rowSubtitle}>
- Перевод на русский
- </Text>
- </View>
- </TouchableOpacity>
-
- {/* Обучение */}
- <Text style={styles.sectionTitle}>Обучение</Text>
-
- <View style={styles.settingsGroup}>
- <TouchableOpacity
- style={styles.settingRow}
- activeOpacity={0.7}
- onPress={showGoalOptions}
- >
- <View style={styles.iconBox}>
- <RotateCw size={23} color="#5265B5" />
- </View>
-
- <View style={styles.rowInfo}>
- <Text style={styles.rowTitle}>Дневная цель</Text>
- <Text style={styles.rowSubtitle}>5 слов в день</Text>
- </View>
-
- <ChevronRight size={21} color="#858895" />
- </TouchableOpacity>
-
- <View style={styles.separator} />
-
- <TouchableOpacity
- style={styles.settingRow}
- activeOpacity={0.7}
- onPress={showLanguageOptions}
- >
- <View style={styles.iconBox}>
- <Languages size={23} color="#5265B5" />
- </View>
-
- <View style={styles.rowInfo}>
- <Text style={styles.rowTitle}>Язык перевода</Text>
- <Text style={styles.rowSubtitle}>Русский</Text>
- </View>
-
- <ChevronRight size={21} color="#858895" />
- </TouchableOpacity>
-
- <View style={styles.separator} />
-
- <View style={styles.settingRow}>
- <View style={styles.iconBox}>
- <Volume2 size={23} color="#5265B5" />
- </View>
-
- <View style={styles.rowInfo}>
- <Text style={styles.rowTitle}>Звук карточек</Text>
- <Text style={styles.rowSubtitle}>
- Произношение слов
- </Text>
- </View>
-
- <Switch
- value={soundEnabled}
- onValueChange={setSoundEnabled}
- trackColor={{
- false: '#D5D7DF',
- true: '#4964D9',
- }}
- thumbColor="#FFFFFF"
- />
- </View>
- </View>
-
- {/* Уведомления */}
- <Text style={styles.sectionTitle}>
- Уведомления
- </Text>
-
- <View style={styles.settingsGroup}>
- <View style={styles.settingRow}>
- <View style={styles.iconBox}>
- <Bell size={23} color="#5265B5" />
- </View>
-
- <View style={styles.rowInfo}>
- <Text style={styles.rowTitle}>Напоминания</Text>
- <Text style={styles.rowSubtitle}>
- Каждый день в 19:00
- </Text>
- </View>
-
- <Switch
- value={remindersEnabled}
- onValueChange={setRemindersEnabled}
- trackColor={{
- false: '#D5D7DF',
- true: '#4964D9',
- }}
- thumbColor="#FFFFFF"
- />
- </View>
- </View>
- </ScrollView>
- );
+function Row({ icon, title, subtitle, onPress, right, danger = false }) {
+  const body = (
+    <View style={s.row}>
+      <View style={[s.tile, danger && { backgroundColor: colors.CORAL_SOFT }]}>
+        <Ionicons name={icon} size={21} color={danger ? colors.CORAL_INK : colors.PRIMARY} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={s.rowTitle}>{title}</Text>
+        <Text style={s.rowSub}>{subtitle}</Text>
+      </View>
+      {right}
+    </View>
+  );
+  if (onPress) return <TouchableOpacity activeOpacity={0.7} onPress={onPress} accessibilityRole="button">{body}</TouchableOpacity>;
+  return body;
 }
 
-const styles = StyleSheet.create({
- container: {
- flex: 1,
- backgroundColor: '#F8F9FC',
- },
+export default function SettingsPage({ navigation }) {
+  const store = useLearning();
+  const [langVisible, setLangVisible] = useState(false);
+  const [resetVisible, setResetVisible] = useState(false);
+  const [undoVisible, setUndoVisible] = useState(false);
+  const undoTimer = useRef(null);
 
- content: {
- paddingHorizontal: 24,
- paddingTop: 24,
- paddingBottom: 35,
- },
+  useEffect(() => () => { if (undoTimer.current) clearTimeout(undoTimer.current); }, []);
 
- title: {
- fontSize: 28,
- fontWeight: '500',
- color: '#30313A',
- textAlign: 'center',
- marginBottom: 38,
- },
+  const doReset = () => {
+    resetProgress();
+    setUndoVisible(true);
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = setTimeout(() => setUndoVisible(false), 6000);
+  };
+  const undo = () => {
+    undoReset();
+    setUndoVisible(false);
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+  };
+  const switchProps = { thumbColor: colors.WHITE, trackColor: { false: colors.BORDER, true: colors.PRIMARY }, ios_backgroundColor: colors.BORDER };
 
- languageCard: {
- minHeight: 105,
- backgroundColor: '#EEF1F7',
- borderWidth: 1,
- borderColor: '#DDE1EA',
- borderRadius: 18,
- padding: 14,
- flexDirection: 'row',
- alignItems: 'center',
- marginBottom: 25,
- },
+  return (
+    <ScrollView style={s.container} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <Text style={s.title}>Настройки</Text>
 
- sectionTitle: {
- fontSize: 20,
- fontWeight: '700',
- color: '#30313A',
- marginBottom: 15,
- marginTop: 3,
- },
+      {undoVisible && (
+        <AppCard tone="soft" noBorder style={s.undo}>
+          <Text style={s.undoText}>Прогресс сброшен.</Text>
+          <AppButton title="Вернуть" size="sm" variant="secondary" fullWidth={false} onPress={undo} />
+        </AppCard>
+      )}
 
- settingsGroup: {
- backgroundColor: '#F0F1F5',
- borderWidth: 1,
- borderColor: '#E1E3E9',
- borderRadius: 18,
- overflow: 'hidden',
- marginBottom: 25,
- },
+      <AppCard onPress={() => setLangVisible(true)} style={{ marginBottom: 24 }}>
+        <View style={s.row}>
+          <View style={s.tile}><Ionicons name="book-outline" size={21} color={colors.PRIMARY} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={[s.rowTitle, { color: colors.PRIMARY_DEEP }]}>Английский язык</Text>
+            <Text style={s.rowSub}>Перевод на {languageLabel(store.language).toLowerCase()}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.TEXT_MUTED} />
+        </View>
+      </AppCard>
 
- settingRow: {
- minHeight: 78,
- paddingHorizontal: 13,
- paddingVertical: 11,
- flexDirection: 'row',
- alignItems: 'center',
- },
+      <Text style={s.section}>Обучение</Text>
+      <AppCard padded={false} style={{ marginBottom: 24 }}>
+        <Row icon="sync-outline" title="Дневная цель" subtitle={`${store.goal} слов в день`}
+          onPress={() => navigation.navigate('DailyGoal')}
+          right={<Ionicons name="chevron-forward" size={20} color={colors.TEXT_MUTED} />} />
+        <View style={s.sep} />
+        <Row icon="language-outline" title="Язык перевода" subtitle={languageLabel(store.language)}
+          onPress={() => setLangVisible(true)}
+          right={<Ionicons name="chevron-forward" size={20} color={colors.TEXT_MUTED} />} />
+        <View style={s.sep} />
+        <Row icon="volume-high-outline" title="Звук карточек" subtitle="Произношение слов"
+          right={<Switch value={store.sound} onValueChange={setSound} {...switchProps} />} />
+      </AppCard>
 
- iconBox: {
- width: 46,
- height: 46,
- borderRadius: 13,
- backgroundColor: '#E5E9F5',
- alignItems: 'center',
- justifyContent: 'center',
- marginRight: 13,
- },
+      <Text style={s.section}>Уведомления</Text>
+      <AppCard padded={false} style={{ marginBottom: 24 }}>
+        <Row icon="notifications-outline" title="Напоминания" subtitle="Каждый день в 19:00"
+          right={<Switch value={store.reminders} onValueChange={setReminders} {...switchProps} />} />
+      </AppCard>
 
- rowInfo: {
- flex: 1,
- },
+      <Text style={s.section}>Данные</Text>
+      <AppCard padded={false}>
+        <Row icon="trash-outline" title="Сбросить прогресс" subtitle="Слова, статистика и серии" danger
+          onPress={() => setResetVisible(true)}
+          right={<Ionicons name="chevron-forward" size={20} color={colors.CORAL_INK} />} />
+      </AppCard>
 
- rowTitle: {
- fontSize: 16,
- fontWeight: '700',
- color: '#30313A',
- marginBottom: 4,
- },
+      <AppBottomSheet visible={langVisible} onClose={() => setLangVisible(false)} title="Язык перевода">
+        {LANGUAGES.map((l, i) => {
+          const active = store.language === l.code;
+          return (
+            <View key={l.code}>
+              {i > 0 && <View style={[s.sep, { marginLeft: 0 }]} />}
+              <TouchableOpacity
+                style={s.langOption} activeOpacity={0.7}
+                onPress={() => { setLanguage(l.code); setLangVisible(false); }}
+                accessibilityRole="radio" accessibilityState={{ selected: active }}
+              >
+                <View style={[s.radio, active && { borderColor: colors.PRIMARY }]}>
+                  {active && <View style={s.radioDot} />}
+                </View>
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Text style={s.rowTitle}>{l.label}</Text>
+                  <Text style={s.rowSub}>{l.native}</Text>
+                </View>
+                {active && <Ionicons name="checkmark" size={20} color={colors.PRIMARY} />}
+              </TouchableOpacity>
+            </View>
+          );
+        })}
+      </AppBottomSheet>
 
- rowSubtitle: {
- fontSize: 14,
- color: '#858895',
- },
+      <AppModal
+        visible={resetVisible}
+        onClose={() => setResetVisible(false)}
+        title="Сбросить прогресс?"
+        message="Изученные слова и статистика будут очищены. Сразу после сброса действие можно отменить."
+        icon="trash-outline" iconColor={colors.CORAL_INK} iconBg={colors.CORAL_SOFT}
+        actions={[
+          { title: 'Отмена', variant: 'outline' },
+          { title: 'Сбросить', variant: 'danger', onPress: doReset },
+        ]}
+      />
+    </ScrollView>
+  );
+}
 
- separator: {
- height: 1,
- backgroundColor: '#E2E3E9',
- marginLeft: 72,
- },
+const s = StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.BACKGROUND },
+  content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 35 },
+  title: { fontSize: 28, fontWeight: '600', color: colors.PRIMARY_DEEP, textAlign: 'center', marginBottom: 24 },
+  section: { fontSize: 19, fontWeight: '700', color: colors.TEXT, marginBottom: 12 },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 74, paddingHorizontal: 14, paddingVertical: 11 },
+  tile: { width: 46, height: 46, borderRadius: 13, backgroundColor: colors.PRIMARY_SOFT, alignItems: 'center', justifyContent: 'center', marginRight: 13 },
+  rowTitle: { fontSize: 16, fontWeight: '700', color: colors.TEXT, marginBottom: 3 },
+  rowSub: { fontSize: 14, color: colors.TEXT_MUTED },
+  sep: { height: 1, backgroundColor: colors.BORDER, marginLeft: 73 },
+  undo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, paddingVertical: 10 },
+  undoText: { fontSize: 14, fontWeight: '600', color: colors.PRIMARY_DEEP },
+  langOption: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14 },
+  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: colors.BORDER, alignItems: 'center', justifyContent: 'center' },
+  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.PRIMARY },
 });

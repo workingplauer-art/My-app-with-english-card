@@ -1,5 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
@@ -7,12 +6,10 @@ import HomePage from '../screens/HomePage';
 import CardsPage from '../screens/CardsPage';
 import StatisticsPage from '../screens/StatisticsPage';
 import SettingsPage from '../screens/SettingsPage';
-import { signOut } from '../store/authStore';
+import SignOutButton from '../components/SignOutButton';
 import { colors } from '../constants/colors';
 
 const Tab = createBottomTabNavigator();
-const DANGER = '#D93A3F';
-
 const icons = {
   Home: ['home', 'home-outline'],
   Cards: ['layers', 'layers-outline'],
@@ -20,47 +17,8 @@ const icons = {
   Settings: ['settings', 'settings-outline'],
 };
 
-/* Выход в два шага: работает и на native, и на web (без Alert). */
-function LogoutButton() {
-  const [armed, setArmed] = useState(false);
-  const timer = useRef(null);
-
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    []
-  );
-
-  const press = () => {
-    if (!armed) {
-      setArmed(true);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setArmed(false), 3000);
-      return;
-    }
-    if (timer.current) clearTimeout(timer.current);
-    setArmed(false);
-    signOut();
-  };
-
-  return (
-    <Pressable
-      onPress={press}
-      hitSlop={8}
-      accessibilityRole="button"
-      accessibilityLabel={armed ? 'Подтвердить выход из аккаунта' : 'Выйти из аккаунта'}
-      style={({ pressed }) => [styles.logout, pressed && { opacity: 0.6 }]}
-    >
-      <Ionicons name="log-out-outline" size={16} color={DANGER} />
-      <Text style={styles.logoutText}>{armed ? 'Точно выйти?' : 'Выйти'}</Text>
-    </Pressable>
-  );
-}
-
 export default function MainTabNavigator() {
   const insets = useSafeAreaInsets();
-
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: colors.BACKGROUND }}>
       <Tab.Navigator
@@ -96,15 +54,10 @@ export default function MainTabNavigator() {
             headerTitle: '',
             headerShadowVisible: false,
             headerStyle: { backgroundColor: colors.BACKGROUND },
-            headerRight: () => <LogoutButton />,
+            headerRight: () => <SignOutButton />,
           }}
         />
       </Tab.Navigator>
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  logout: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 4, marginRight: 16 },
-  logoutText: { marginLeft: 6, fontSize: 14, fontWeight: '600', color: DANGER },
-});

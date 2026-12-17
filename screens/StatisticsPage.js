@@ -1,313 +1,122 @@
+/** Статистика по скетчу, но вся из learningStore: цель дня, график за 7 дней,
+ * итоги и прогресс по наборам. Сегодняшний столбец подсвечен. */
 import React from 'react';
-import {View,Text,StyleSheet,ScrollView,
-} from 'react-native';
-
-const weekData = [
- { day: 'Пн', value: 0 },
- { day: 'Вт', value: 0 },
- { day: 'Ср', value: 0 },
- { day: 'Чт', value: 0 },
- { day: 'Пт', value: 0 },
- { day: 'Сб', value: 0 },
- { day: 'Вс', value: 5 },
-];
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import AppCard from '../components/ui/AppCard';
+import StatusBadge from '../components/ui/StatusBadge';
+import { SETS } from '../data/sets';
+import { useLearning, getTodayCount, getWeek, getRuns, getSetProgress } from '../store/learningStore';
+import { colors } from '../constants/colors';
+import { cardsLabel, plural } from '../utils/plural';
 
 export default function StatisticsPage() {
- return (
- <ScrollView
- style={styles.container}
- contentContainerStyle={styles.content}
- showsVerticalScrollIndicator={false}
- >
- <Text style={styles.title}>Статистика</Text>
+  const store = useLearning();
+  const today = getTodayCount(store);
+  const goalDone = today >= store.goal;
+  const week = getWeek(store);
+  const max = Math.max(...week.map((d) => d.value), 1);
+  const weekTotal = week.reduce((a, d) => a + d.value, 0);
+  const activeDays = week.filter((d) => d.value > 0).length;
+  const runs = getRuns(store);
 
- {/* Цель на сегодня */}
- <View style={styles.goalCard}>
- <View style={styles.cardHeader}>
- <Text style={styles.cardTitle}>Цель на сегодня</Text>
+  return (
+    <ScrollView style={s.container} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <Text style={s.title}>Статистика</Text>
 
- <View style={styles.doneBadge}>
- <Text style={styles.doneText}>Готово</Text>
- </View>
- </View>
+      <AppCard style={{ marginBottom: 18 }}>
+        <View style={s.header}>
+          <Text style={s.cardTitle}>Цель на сегодня</Text>
+          <StatusBadge status={goalDone ? 'completed' : 'in_progress'} label={goalDone ? 'Готово' : 'В процессе'} size="sm" />
+        </View>
+        <Text style={s.goalValue}>{today} / {store.goal} карточек</Text>
+        <View style={s.bar}><View style={[s.fill, { width: `${Math.min(100, Math.round((today / store.goal) * 100))}%` }]} /></View>
+      </AppCard>
 
- <Text style={styles.goalValue}>5 / 5 карточек</Text>
+      <AppCard style={{ marginBottom: 18 }}>
+        <View style={s.header}>
+          <Text style={s.cardTitle}>Активность</Text>
+          <StatusBadge status="info" label="7 дней" size="sm" />
+        </View>
+        <Text style={s.chartSub}>Карточек за день</Text>
+        <View style={s.chart}>
+          {week.map((d) => (
+            <View style={s.col} key={d.key}>
+              <Text style={[s.barValue, d.isToday && { color: colors.PRIMARY_DEEP, fontWeight: '700' }]}>{d.value}</Text>
+              <View style={s.barArea}>
+                <View style={[
+                  s.chartBar,
+                  d.value > 0
+                    ? { height: Math.max(10, Math.round((d.value / max) * 88)), backgroundColor: d.isToday ? colors.PRIMARY_DEEP : colors.PRIMARY }
+                    : { height: 3, backgroundColor: colors.BORDER },
+                ]} />
+              </View>
+              <Text style={[s.dayLabel, d.isToday && { color: colors.PRIMARY_DEEP, fontWeight: '700' }]}>{d.label}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={s.weekTotal}>
+          <Text style={s.muted}>Всего за неделю</Text>
+          <Text style={s.weekTotalValue}>{cardsLabel(weekTotal)}</Text>
+        </View>
+      </AppCard>
 
- <View style={styles.progressBackground}>
- <View style={styles.progressFill} />
- </View>
- </View>
+      <View style={s.summary}>
+        <View style={s.summaryItem}>
+          <Text style={s.summaryNum}>{activeDays}</Text>
+          <Text style={s.summaryLabel}>{plural(activeDays, 'День занятий', 'Дня занятий', 'Дней занятий')}</Text>
+        </View>
+        <View style={s.summaryItem}>
+          <Text style={s.summaryNum}>{runs}</Text>
+          <Text style={s.summaryLabel}>{plural(runs, 'Набор завершён', 'Набора завершено', 'Наборов завершено')}</Text>
+        </View>
+      </View>
 
- {/* Активность */}
- <View style={styles.activityCard}>
- <View style={styles.cardHeader}>
- <Text style={styles.cardTitle}>Активность</Text>
-
- <View style={styles.daysBadge}>
- <Text style={styles.daysText}>7 дней</Text>
- </View>
- </View>
-
- <Text style={styles.chartSubtitle}>
- Карточек за день
- </Text>
-
- <View style={styles.chart}>
- {weekData.map((item, index) => (
- <View style={styles.chartColumn} key={item.day}>
- <Text style={styles.barValue}>
- {item.value}
- </Text>
-
- <View style={styles.barArea}>
- <View
- style={[
- styles.bar,
- item.value > 0
- ? styles.activeBar
- : styles.emptyBar,
- ]}
- />
- </View>
-
- <Text
- style={[
- styles.dayLabel,
- index === 6 && styles.activeDayLabel,
- ]}
- >
- {item.day}
- </Text>
- </View>
- ))}
- </View>
-
- <View style={styles.weekTotal}>
- <Text style={styles.weekTotalLabel}>
- Всего за неделю
- </Text>
-
- <Text style={styles.weekTotalValue}>
- 15 карточек
- </Text>
- </View>
- </View>
-
- {/* Итоги */}
- <View style={styles.summary}>
- <View style={styles.summaryItem}>
- <Text style={styles.summaryNumber}>1</Text>
- <Text style={styles.summaryLabel}>
- Дня занятий
- </Text>
- </View>
-
- <View style={styles.summaryItem}>
- <Text style={styles.summaryNumber}>1</Text>
- <Text style={styles.summaryLabel}>
- Набор завершён
- </Text>
- </View>
- </View>
- </ScrollView>
- );
+      <Text style={s.section}>Прогресс по наборам</Text>
+      <AppCard>
+        {SETS.map((set, i) => {
+          const { studied, total } = getSetProgress(store, set.id);
+          return (
+            <View key={set.id} style={{ marginTop: i === 0 ? 0 : 14 }}>
+              <View style={s.header}>
+                <Text style={s.setRowTitle}>{set.title}</Text>
+                {studied === total
+                  ? <StatusBadge status="completed" label="Готово" size="sm" />
+                  : <Text style={s.muted}>{studied}/{total}</Text>}
+              </View>
+              <View style={[s.bar, { marginTop: 6 }]}>
+                <View style={[s.fill, { width: `${Math.round((studied / total) * 100)}%`, backgroundColor: studied === total ? colors.MINT : colors.PRIMARY }]} />
+              </View>
+            </View>
+          );
+        })}
+      </AppCard>
+    </ScrollView>
+  );
 }
 
-const styles = StyleSheet.create({
- container: {
- flex: 1,
- backgroundColor: '#F8F9FC',
- },
-
- content: {
- paddingHorizontal: 24,
- paddingTop: 24,
- paddingBottom: 35,
- },
-
- title: {
- fontSize: 28,
- fontWeight: '500',
- color: '#30313A',
- textAlign: 'center',
- marginBottom: 35,
- },
-
- goalCard: {
- backgroundColor: '#F0F1F5',
- borderWidth: 1,
- borderColor: '#DDE0E8',
- borderRadius: 18,
- padding: 16,
- marginBottom: 20,
- },
-
- cardHeader: {
- flexDirection: 'row',
- alignItems: 'center',
- justifyContent: 'space-between',
- },
-
- cardTitle: {
- fontSize: 18,
- fontWeight: '700',
- color: '#30313A',
- },
-
- doneBadge: {
- backgroundColor: '#E2EBD8',
- paddingHorizontal: 10,
- paddingVertical: 5,
- borderRadius: 8,
- },
-
- doneText: {
- color: '#526A37',
- fontSize: 13,
- fontWeight: '700',
- },
-
- goalValue: {
- fontSize: 27,
- fontWeight: '700',
- color: '#30334B',
- marginTop: 13,
- marginBottom: 10,
- },
-
- progressBackground: {
- height: 7,
- borderRadius: 8,
- backgroundColor: '#D9DCE8',
- overflow: 'hidden',
- },
-
- progressFill: {
- width: '100%',
- height: '100%',
- backgroundColor: '#4145B9',
- borderRadius: 8,
- },
-
- activityCard: {
- backgroundColor: '#F0F1F5',
- borderWidth: 1,
- borderColor: '#E0E2E9',
- borderRadius: 18,
- padding: 16,
- marginBottom: 35,
- },
-
- daysBadge: {
- backgroundColor: '#E4E6F3',
- paddingHorizontal: 10,
- paddingVertical: 5,
- borderRadius: 8,
- },
-
- daysText: {
- color: '#414A9B',
- fontSize: 13,
- fontWeight: '600',
- },
-
- chartSubtitle: {
- fontSize: 14,
- color: '#686B76',
- marginTop: 15,
- },
-
- chart: {
- flexDirection: 'row',
- justifyContent: 'space-between',
- alignItems: 'flex-end',
- marginTop: 18,
- height: 130,
- },
-
- chartColumn: {
- flex: 1,
- alignItems: 'center',
- height: '100%',
- justifyContent: 'flex-end',
- },
-
- barValue: {
- fontSize: 13,
- color: '#696D7C',
- marginBottom: 5,
- },
-
- barArea: {
- height: 75,
- justifyContent: 'flex-end',
- alignItems: 'center',
- },
-
- bar: {
- width: 21,
- borderRadius: 6,
- },
-
- activeBar: {
- height: 72,
- backgroundColor: '#4654D4',
- },
-
- emptyBar: {
- height: 3,
- backgroundColor: '#D5D7DF',
- },
-
- dayLabel: {
- fontSize: 13,
- color: '#777B88',
- marginTop: 8,
- },
-
- activeDayLabel: {
- color: '#4145B9',
- fontWeight: '700',
- },
-
- weekTotal: {
- flexDirection: 'row',
- justifyContent: 'space-between',
- marginTop: 22,
- },
-
- weekTotalLabel: {
- fontSize: 14,
- color: '#777B88',
- },
-
- weekTotalValue: {
- fontSize: 15,
- color: '#4145B9',
- fontWeight: '700',
- },
-
- summary: {
- flexDirection: 'row',
- justifyContent: 'space-around',
- marginTop: 3,
- },
-
- summaryItem: {
- alignItems: 'center',
- flex: 1,
- },
-
- summaryNumber: {
- fontSize: 27,
- fontWeight: '700',
- color: '#4055B8',
- marginBottom: 5,
- },
-
- summaryLabel: {
- fontSize: 13,
- color: '#777B88',
- textAlign: 'center',
- },
+const s = StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.BACKGROUND },
+  content: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 35 },
+  title: { fontSize: 28, fontWeight: '600', color: colors.PRIMARY_DEEP, textAlign: 'center', marginBottom: 24 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  cardTitle: { fontSize: 17, fontWeight: '700', color: colors.TEXT },
+  goalValue: { fontSize: 26, fontWeight: '800', color: colors.PRIMARY_DEEP, marginTop: 12, marginBottom: 10 },
+  bar: { height: 7, borderRadius: 7, backgroundColor: colors.BORDER, overflow: 'hidden' },
+  fill: { height: '100%', backgroundColor: colors.PRIMARY, borderRadius: 7 },
+  chartSub: { fontSize: 14, color: colors.TEXT_MUTED, marginTop: 12 },
+  chart: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 16, height: 140 },
+  col: { flex: 1, alignItems: 'center', height: '100%', justifyContent: 'flex-end' },
+  barValue: { fontSize: 13, color: colors.TEXT_MUTED, marginBottom: 5 },
+  barArea: { height: 90, justifyContent: 'flex-end', alignItems: 'center' },
+  chartBar: { width: 21, borderRadius: 6 },
+  dayLabel: { fontSize: 13, color: colors.TEXT_MUTED, marginTop: 8 },
+  weekTotal: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 20 },
+  muted: { fontSize: 13, color: colors.TEXT_MUTED },
+  weekTotalValue: { fontSize: 15, color: colors.PRIMARY_DEEP, fontWeight: '700' },
+  summary: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 24 },
+  summaryItem: { alignItems: 'center', flex: 1 },
+  summaryNum: { fontSize: 27, fontWeight: '800', color: colors.PRIMARY_DEEP, marginBottom: 5 },
+  summaryLabel: { fontSize: 13, color: colors.TEXT_MUTED, textAlign: 'center' },
+  section: { fontSize: 18, fontWeight: '700', color: colors.TEXT, marginBottom: 12 },
+  setRowTitle: { fontSize: 14, fontWeight: '600', color: colors.TEXT },
 });

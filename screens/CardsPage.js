@@ -1,261 +1,82 @@
+/** Карточки по скетчу: «Подборка дня» + список всех наборов с живым прогрессом. */
 import React from 'react';
-import {
- View,
- Text,
- StyleSheet,
- ScrollView,
- TouchableOpacity,
-} from 'react-native';
-
-import {
- BookOpen,
- MessageCircle,
- Send,
- ChevronRight,
-} from 'lucide-react-native';
-
-const categories = [
- {
- id: 1,
- title: 'Базовые слова',
- description: 'Первые слова на каждый день',
- count: '5 слов',
- Icon: BookOpen,
- },
- {
- id: 2,
- title: 'Приветствия',
- description: 'Знакомство и короткие диалоги',
- count: '12 слов',
- Icon: MessageCircle,
- },
- {
- id: 3,
- title: 'Путешествия',
- description: 'В аэропорту, отеле и городе',
- count: '18 слов',
- Icon: Send,
- },
-];
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import AppCard from '../components/ui/AppCard';
+import StatusBadge from '../components/ui/StatusBadge';
+import { SETS } from '../data/sets';
+import { useLearning, getSetProgress } from '../store/learningStore';
+import { colors } from '../constants/colors';
+import { wordsLabel, setsLabel } from '../utils/plural';
 
 export default function CardsPage({ navigation }) {
- return (
- <ScrollView
- style={styles.container}
- contentContainerStyle={styles.content}
- showsVerticalScrollIndicator={false}
- >
- <Text style={styles.title}>Карточки</Text>
+  const store = useLearning();
+  const featured = SETS.find((x) => x.featured) || SETS[0];
 
- {/* Подборка дня */}
-<TouchableOpacity style={styles.dailyCard} activeOpacity={0.75}
-  onPress={() => navigation.navigate('Learning', {
-    categoryId: 1, categoryTitle: categories[0].title,
-  })}>
- <View style={styles.dailyHeader}>
- <Text style={styles.dailyLabel}>Подборка дня</Text>
+  return (
+    <ScrollView style={s.container} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <Text style={s.title}>Карточки</Text>
 
- <View style={styles.countBadge}>
- <Text style={styles.countBadgeText}>5 слов</Text>
- </View>
- </View>
+      <AppCard onPress={() => navigation.navigate('Set', { setId: featured.id })} style={{ marginBottom: 26 }}>
+        <View style={s.featuredTop}>
+          <Text style={s.featuredKicker}>Подборка дня</Text>
+          <StatusBadge status="info" label={wordsLabel(featured.words.length)} size="sm" />
+        </View>
+        <Text style={s.featuredTitle}>Начните с базовых слов</Text>
+        <Text style={s.featuredText}>{featured.description}</Text>
+      </AppCard>
 
- <Text style={styles.dailyTitle}>
- Начните с базовых слов
- </Text>
+      <View style={s.listHeader}>
+        <Text style={s.section}>Все наборы</Text>
+        <Text style={s.muted}>{setsLabel(SETS.length)}</Text>
+      </View>
 
- <Text style={styles.dailyDescription}>
- Пять знакомых ситуаций, чтобы начать говорить по-английски.
- </Text>
- </TouchableOpacity>
-
- {/* Все наборы */}
- <View style={styles.sectionHeader}>
- <Text style={styles.sectionTitle}>Все наборы</Text>
- <Text style={styles.sectionCount}>3 набора</Text>
- </View>
-
- {categories.map((category) => {
- const Icon = category.Icon;
-
- return (
- <TouchableOpacity
- onPress={() => navigation.navigate('Learning', {
-  categoryId: category.id,
-  categoryTitle: category.title,
-})}
- key={category.id}
- style={styles.categoryCard}
- activeOpacity={0.75}
- >
- <View style={styles.iconBox}>
- <Icon
- size={22}
- color="#4055B8"
- strokeWidth={1.8}
- />
- </View>
-
- <View style={styles.categoryInfo}>
- <Text style={styles.categoryTitle}>
- {category.title}
- </Text>
-
- <Text style={styles.categoryDescription}>
- {category.description}
- </Text>
-
- <Text style={styles.categoryCount}>
- {category.count}
- </Text>
- </View>
-
- <ChevronRight
- size={20}
- color="#9295A3"
- strokeWidth={1.8}
- />
- 
- </TouchableOpacity>
- );
- })}
- </ScrollView>
- );
+      {SETS.map((set) => {
+        const { studied, total } = getSetProgress(store, set.id);
+        return (
+          <AppCard key={set.id} onPress={() => navigation.navigate('Set', { setId: set.id })} style={{ marginBottom: 12 }}>
+            <View style={s.row}>
+              <View style={s.tile}><Ionicons name={set.icon} size={22} color={colors.PRIMARY} /></View>
+              <View style={{ flex: 1, marginLeft: 13 }}>
+                <Text style={s.setTitle}>{set.title}</Text>
+                <Text style={s.setSub} numberOfLines={1}>{set.subtitle}</Text>
+                <View style={s.metaRow}>
+                  <Text style={s.count}>{wordsLabel(total)}</Text>
+                  {studied > 0 && (
+                    <>
+                      <View style={s.miniBar}><View style={[s.miniFill, { width: `${Math.round((studied / total) * 100)}%` }]} /></View>
+                      <Text style={s.mutedSmall}>{studied}/{total}</Text>
+                    </>
+                  )}
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.TEXT_MUTED} />
+            </View>
+          </AppCard>
+        );
+      })}
+    </ScrollView>
+  );
 }
 
-const styles = StyleSheet.create({
- container: {
- flex: 1,
- backgroundColor: '#F8F9FC',
- },
-
- content: {
- paddingHorizontal: 24,
- paddingTop: 24,
- paddingBottom: 30,
- },
-
- title: {
- fontSize: 28,
- fontWeight: '500',
- color: '#30313A',
- textAlign: 'center',
- marginBottom: 38,
- },
-
- dailyCard: {
- backgroundColor: '#EEF1F7',
- borderWidth: 1,
- borderColor: '#D9DFEA',
- borderRadius: 18,
- padding: 18,
- marginBottom: 20,
- },
-
- dailyHeader: {
- flexDirection: 'row',
- justifyContent: 'space-between',
- alignItems: 'center',
- marginBottom: 12,
- },
-
- dailyLabel: {
- fontSize: 15,
- fontWeight: '600',
- color: '#41475B',
- },
-
- countBadge: {
- backgroundColor: '#DDE2F0',
- paddingHorizontal: 9,
- paddingVertical: 4,
- borderRadius: 7,
- },
-
- countBadgeText: {
- fontSize: 13,
- fontWeight: '600',
- color: '#41475B',
- },
-
- dailyTitle: {
- fontSize: 23,
- lineHeight: 30,
- fontWeight: '700',
- color: '#343B5C',
- marginBottom: 10,
- },
-
- dailyDescription: {
- fontSize: 16,
- lineHeight: 22,
- color: '#555967',
- },
-
- sectionHeader: {
- flexDirection: 'row',
- alignItems: 'center',
- justifyContent: 'space-between',
- marginBottom: 17,
- marginTop: 2,
- },
-
- sectionTitle: {
- fontSize: 20,
- fontWeight: '700',
- color: '#30313A',
- },
-
- sectionCount: {
- fontSize: 14,
- color: '#777B88',
- },
-
- categoryCard: {
- minHeight: 112,
- backgroundColor: '#F0F1F5',
- borderWidth: 1,
- borderColor: '#E1E2E8',
- borderRadius: 17,
- paddingHorizontal: 13,
- paddingVertical: 15,
- marginBottom: 14,
- flexDirection: 'row',
- alignItems: 'center',
- },
-
- iconBox: {
- width: 48,
- height: 48,
- borderRadius: 13,
- backgroundColor: '#E4E8F5',
- alignItems: 'center',
- justifyContent: 'center',
- marginRight: 13,
- },
-
- categoryInfo: {
- flex: 1,
- paddingRight: 5,
- },
-
- categoryTitle: {
- fontSize: 17,
- fontWeight: '700',
- color: '#343641',
- marginBottom: 3,
- },
-
- categoryDescription: {
- fontSize: 14,
- lineHeight: 18,
- color: '#777B88',
- },
-
- categoryCount: {
- fontSize: 13,
- color: '#4055B8',
- fontWeight: '600',
- marginTop: 4,
- },
+const s = StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.BACKGROUND },
+  content: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 30 },
+  title: { fontSize: 28, fontWeight: '600', color: colors.PRIMARY_DEEP, textAlign: 'center', marginBottom: 22 },
+  featuredTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  featuredKicker: { fontSize: 13, fontWeight: '700', color: colors.PRIMARY },
+  featuredTitle: { fontSize: 21, fontWeight: '800', color: colors.PRIMARY_DEEP, marginBottom: 8 },
+  featuredText: { fontSize: 14, lineHeight: 20, color: colors.TEXT_MUTED },
+  listHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  section: { fontSize: 18, fontWeight: '700', color: colors.TEXT },
+  muted: { fontSize: 13, color: colors.TEXT_MUTED },
+  mutedSmall: { fontSize: 12, color: colors.TEXT_MUTED },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  tile: { width: 46, height: 46, borderRadius: 13, backgroundColor: colors.PRIMARY_SOFT, alignItems: 'center', justifyContent: 'center' },
+  setTitle: { fontSize: 16, fontWeight: '700', color: colors.TEXT },
+  setSub: { fontSize: 13, color: colors.TEXT_MUTED, marginTop: 2 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  count: { fontSize: 12, fontWeight: '700', color: colors.PRIMARY },
+  miniBar: { width: 64, height: 4, borderRadius: 2, backgroundColor: colors.BORDER, overflow: 'hidden' },
+  miniFill: { height: '100%', backgroundColor: colors.MINT, borderRadius: 2 },
 });

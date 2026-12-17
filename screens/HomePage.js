@@ -1,190 +1,82 @@
+/** Главная по скетчу: приветствие, живая цель дня, подсказка, кнопка «Карточки», «Слово дня». */
 import React from 'react';
-import {
- View,
- Text,
- StyleSheet,
- ScrollView,
- TouchableOpacity,
- Dimensions,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import AppButton from '../components/ui/AppButton';
+import AppCard from '../components/ui/AppCard';
+import ProfileBanner from '../components/ProfileBanner';
+import { useLearning, getTodayCount } from '../store/learningStore';
+import { SETS, getTranslation } from '../data/sets';
+import { colors } from '../constants/colors';
+import { wordsLabel } from '../utils/plural';
 
-const { width } = Dimensions.get('window');
+const ALL_WORDS = SETS.flatMap((set) => set.words.map((w) => ({ ...w, setId: set.id, setTitle: set.title })));
 
 export default function HomePage({ navigation }) {
- return (
- <ScrollView
- style={styles.container}
- contentContainerStyle={styles.content}
- showsVerticalScrollIndicator={false}
- >
- <Text style={styles.title}>Главная</Text>
+  const store = useLearning();
+  const today = getTodayCount(store);
+  const goal = store.goal;
+  const pct = Math.min(100, Math.round((today / goal) * 100));
+  const wod = ALL_WORDS[new Date().getDate() % ALL_WORDS.length];
 
- <View style={styles.greeting}>
- <Text style={styles.greetingTitle}>Привет</Text>
- <Text style={styles.greetingSubtitle}>
- Готов учить новые слова?
- </Text>
- </View>
+  const message =
+    today === 0 ? `Вы еще не начали учить?\nНачните с ${wordsLabel(goal)}`
+    : today < goal ? `Осталось ${wordsLabel(goal - today)} до цели.\nПродолжайте — вы уже в темпе!`
+    : 'Цель на сегодня выполнена!\nЗакрепите слова или отдохните до завтра.';
 
- <View style={styles.goalSection}>
- <Text style={styles.goalTitle}>Твоя цель сегодня</Text>
- <Text style={styles.goalProgress}>0 / 5 слов</Text>
+  return (
+    <ScrollView style={s.container} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <Text style={s.title}>Главная</Text>
+      <ProfileBanner />
 
- <View style={styles.progressBackground}>
- <View style={styles.progressFill} />
- </View>
- </View>
+      <View style={{ marginBottom: 24 }}>
+        <Text style={s.goalLabel}>Твоя цель сегодня</Text>
+        <Text style={s.goalValue}>{today} / {goal} слов</Text>
+        <View style={s.progressBg}><View style={[s.progressFill, { width: `${pct}%` }]} /></View>
+      </View>
 
- <View style={styles.messageCard}>
- <Text style={styles.messageText}>
- Вы еще не начали учить?
- </Text>
- <Text style={styles.messageText}>
- Начните с 5 слов
- </Text>
- </View>
+      <AppCard tone="muted" style={{ marginBottom: 28 }}>
+        <Text style={s.message}>{message}</Text>
+      </AppCard>
 
- <View style={styles.startSection}>
- <Text style={styles.startTitle}>Хотите начать?</Text>
+      <View style={{ alignItems: 'center', marginBottom: 24 }}>
+        <View style={s.wantPill}><Text style={s.wantText}>Хотите начать?</Text></View>
+        <AppButton title="Карточки" size="lg" onPress={() => navigation.navigate('Cards')} style={{ width: '88%', marginTop: 12 }} />
+      </View>
 
- <TouchableOpacity
- style={styles.cardsButton}
- activeOpacity={0.8}
- onPress={() => navigation.navigate('Cards')}
- >
- <Text style={styles.cardsButtonText}>Карточки</Text>
- </TouchableOpacity>
- </View>
-
- <TouchableOpacity
- style={styles.imagePlaceholder}
- activeOpacity={0.9}
- onPress={() => navigation.navigate('Cards')}
- />
- </ScrollView>
- );
+      <AppCard tone="dark" noBorder padded={false} onPress={() => navigation.navigate('Set', { setId: wod.setId })} style={{ height: 200, overflow: 'hidden', justifyContent: 'flex-end' }}>
+        <View style={s.circleA} /><View style={s.circleB} />
+        <View style={{ padding: 20 }}>
+          <View style={s.wodBadge}><Text style={s.wodBadgeText}>СЛОВО ДНЯ</Text></View>
+          <Text style={s.wodWord}>{wod.en}</Text>
+          <Text style={s.wodIpa}>{wod.ipa} · {getTranslation(wod, store.language)}</Text>
+          <View style={s.wodRow}>
+            <Text style={s.wodSet}>Набор «{wod.setTitle}»</Text>
+            <Ionicons name="arrow-forward" size={18} color={colors.WHITE} />
+          </View>
+        </View>
+      </AppCard>
+    </ScrollView>
+  );
 }
 
-const styles = StyleSheet.create({
- container: {
- flex: 1,
- backgroundColor: '#F8F9FC',
- },
-
- content: {
- paddingHorizontal: 24,
- paddingTop: 24,
- paddingBottom: 30,
- },
-
- title: {
- fontSize: 28,
- fontWeight: '500',
- color: '#30313A',
- textAlign: 'center',
- marginBottom: 20,
- },
-
- greeting: {
- marginBottom: 28,
- paddingHorizontal: 4,
- },
-
- greetingTitle: {
- fontSize: 18,
- fontWeight: '600',
- color: '#30313A',
- marginBottom: 14,
- },
-
- greetingSubtitle: {
- fontSize: 17,
- color: '#444650',
- },
-
- goalSection: {
- marginBottom: 28,
- paddingHorizontal: 4,
- },
-
- goalTitle: {
- fontSize: 15,
- color: '#343641',
- },
-
- goalProgress: {
- fontSize: 16,
- color: '#343641',
- marginTop: 2,
- marginBottom: 8,
- },
-
- progressBackground: {
- height: 5,
- backgroundColor: '#D8D9DF',
- borderRadius: 5,
- overflow: 'hidden',
- },
-
- progressFill: {
- width: '0%',
- height: '100%',
- backgroundColor: '#4055D6',
- borderRadius: 5,
- },
-
- messageCard: {
- backgroundColor: '#F0F1F5',
- borderWidth: 1,
- borderColor: '#D9DBE4',
- borderRadius: 18,
- padding: 14,
- marginBottom: 60,
- },
-
- messageText: {
- fontSize: 20,
- lineHeight: 27,
- color: '#303B70',
- fontWeight: '500',
- },
-
- startSection: {
- alignItems: 'center',
- marginBottom: 30,
- },
-
- startTitle: {
- width: '100%',
- textAlign: 'center',
- fontSize: 24,
- color: '#C58A43',
- borderWidth: 1,
- borderColor: '#E1E1E5',
- borderRadius: 16,
- paddingVertical: 8,
- marginBottom: 10,
- },
-
- cardsButton: {
- width: '88%',
- backgroundColor: '#4055D6',
- paddingVertical: 11,
- borderRadius: 12,
- alignItems: 'center',
- },
-
- cardsButtonText: {
- color: '#FFFFFF',
- fontSize: 22,
- fontWeight: '500',
- },
-
- imagePlaceholder: {
- width: '88%',
- height: 205,
- alignSelf: 'center',
- backgroundColor: '#263D59',
- borderRadius: 18,
- },
+const s = StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.BACKGROUND },
+  content: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 30 },
+  title: { fontSize: 28, fontWeight: '600', color: colors.PRIMARY_DEEP, textAlign: 'center', marginBottom: 20 },
+  goalLabel: { fontSize: 15, color: colors.TEXT_MUTED },
+  goalValue: { fontSize: 16, fontWeight: '700', color: colors.TEXT, marginTop: 2, marginBottom: 8 },
+  progressBg: { height: 6, backgroundColor: colors.BORDER, borderRadius: 6, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: colors.PRIMARY, borderRadius: 6 },
+  message: { fontSize: 18, lineHeight: 26, color: colors.PRIMARY_DEEP, fontWeight: '600' },
+  wantPill: { width: '100%', borderWidth: 1, borderColor: colors.BORDER, borderRadius: 16, paddingVertical: 8, backgroundColor: colors.WHITE },
+  wantText: { textAlign: 'center', fontSize: 22, color: colors.AMBER_INK, fontWeight: '600' },
+  circleA: { position: 'absolute', width: 200, height: 200, borderRadius: 100, backgroundColor: 'rgba(255,255,255,0.06)', top: -70, right: -50 },
+  circleB: { position: 'absolute', width: 130, height: 130, borderRadius: 65, backgroundColor: 'rgba(122,90,248,0.25)', top: 30, right: 40 },
+  wodBadge: { alignSelf: 'flex-start', backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 100, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 10 },
+  wodBadgeText: { color: colors.WHITE, fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
+  wodWord: { color: colors.WHITE, fontSize: 34, fontWeight: '800' },
+  wodIpa: { color: 'rgba(255,255,255,0.7)', fontSize: 15, marginTop: 4 },
+  wodRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 },
+  wodSet: { color: 'rgba(255,255,255,0.85)', fontSize: 13, fontWeight: '600' },
 });
