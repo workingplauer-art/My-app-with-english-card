@@ -1,5 +1,5 @@
-import React from 'react';
-import { Pressable } from 'react-native';
+import React, { useEffect } from 'react';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import MainTabNavigator from './MainTabNavigator';
@@ -7,15 +7,28 @@ import SetPage from '../screens/SetPage';
 import LearningPage from '../screens/LearningPage';
 import ResultsPage from '../screens/ResultsPage';
 import DailyGoalPage from '../screens/DailyGoalPage';
+import WordDetailPage from '../screens/WordDetailPage';
 import LoginPage from '../screens/LoginPage';
 import { useAuth } from '../store/authStore';
+import { loadBookings } from '../store/domainStore';
 import { getSet } from '../data/sets';
 import { colors } from '../constants/colors';
 
 const Stack = createNativeStackNavigator();
 
 export default function RootNavigator() {
-  const { user } = useAuth();
+  const { user, hydrated } = useAuth();
+
+  useEffect(() => { if (user) loadBookings(); }, [user]);
+
+  if (!hydrated) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.BACKGROUND }}>
+        <ActivityIndicator size="large" color={colors.PRIMARY} />
+      </View>
+    );
+  }
+
   return (
     <Stack.Navigator
       screenOptions={({ navigation }) => ({
@@ -46,6 +59,7 @@ export default function RootNavigator() {
           <Stack.Screen name="Learning" component={LearningPage} options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name="Results" component={ResultsPage} options={{ title: 'Итоги тренировки', headerLeft: () => null, gestureEnabled: false }} />
           <Stack.Screen name="DailyGoal" component={DailyGoalPage} options={{ title: 'Дневная цель' }} />
+          <Stack.Screen name="WordDetail" component={WordDetailPage} options={({ route }) => ({ title: route.params?.word || 'Слово' })} />
         </>
       ) : (
         <Stack.Screen name="Login" component={LoginPage} options={{ headerShown: false, animation: 'fade' }} />

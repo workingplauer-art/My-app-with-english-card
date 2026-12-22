@@ -1,12 +1,16 @@
 /**
  * store/learningStore.js — прогресс обучения, цель, настройки, статистика.
- * Внешний стор с subscribe/useLearning — навигация и экраны обновляются сами.
- * Засеян правдоподобной историей за 6 дней; набор «Базовые слова» ещё не начат.
+ * Zustand + persist: всё пишется в AsyncStorage.
+ * Первый запуск засеян правдоподобной историей за 6 дней;
+ * «Базовые слова» ещё не начаты. Отмена сброса — только в текущей сессии.
  */
-import { useEffect, useState } from 'react';
+import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SETS } from '../data/sets';
 
 const DAY = 86400000;
+
 export function dateKey(d = new Date()) {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
@@ -32,61 +36,72 @@ function seedSessions() {
   ];
 }
 
-let state = {
-  goal: 5, language: 'ru', sound: true, reminders: true,
-  words: seedWords(), activity: seedActivity(), sessions: seedSessions(),
-};
-let resetSnapshot = null;
-const listeners = new Set();
+let resetSnapshot = null; // снимок для отмены сброса (в рамках сессии)
 
-function emit() {
-  listeners.forEach((fn) => { try { fn(state); } catch (e) { /* один слушатель не роняет остальных */ } });
-}
-export function subscribe(fn) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
-export function getState() { return state; }
-export function useLearning() {
-  const [value, setValue] = useState(state);
-  useEffect(() => {
-    const un = subscribe(setValue);
-    setValue(state);
-    return un;
-  }, []);
-  return value;
-}
+export const useLearningStore = create(
+  persist(
+    (set, get) => ({
+      goal: 5,
+      language: 'ru',
+      sound: true,
+      reminders: true,
+      words: seedWords(),
+      activity: seedActivity(),
+      sessions: seedSessions(),
 
-/* ------------------------------- действия ------------------------------- */
-export function setGoal(goal) { state = { ...state, goal }; emit(); }
-export function setLanguage(language) { state = { ...state, language }; emit(); }
-export function setSound(sound) { state = { ...state, sound }; emit(); }
-export function setReminders(reminders) { state = { ...state, reminders }; emit(); }
+      setGoal: (goal) => set({ goal }),
+      setLanguage: (language) => set({ language }),
+      setSound: (sound) => set({ sound }),
+      setReminders: (reminders) => set({ reminders }),
 
-export function recordAnswer(wordId, remembered) {
-  const key = dateKey();
-  state = {
-    ...state,
-    words: { ...state.words, [wordId]: remembered ? 'completed' : 'in_progress' },
-    activity: { ...state.activity, [key]: (state.activity[key] || 0) + 1 },
-  };
-  emit();
-}
-export function completeSession(session) {
-  state = { ...state, sessions: [...state.sessions, { ...session, date: Date.now() }] };
-  emit();
-}
-export function resetProgress() {
-  resetSnapshot = { words: state.words, activity: state.activity, sessions: state.sessions };
-  state = { ...state, words: {}, activity: { [dateKey()]: 0 }, sessions: [] };
-  emit();
-}
-export function undoReset() {
-  if (!resetSnapshot) return;
-  state = { ...state, ...resetSnapshot };
-  resetSnapshot = null;
-  emit();
-}
+      recordAnswer: (wordId, remembered) => {
+        const key = dateKey();
+        set((s) => ({
+          words: { ...s.words, [wordId]: remembered ? 'completed' : 'in_progress' },
+          activity: { ...s.activity, [key]: (s.activity[key] || 0) + 1 },
+        }));
+      },
+
+      completeSession: (session) =>
+        set((s) => ({ sessions: [...s.sessions, { ...session, date: Date.now() }] })),
+
+      resetProgress: () => {
+        const s = get();
+        resetSnapshot = { words: s.words, activity: s.activity, sessions: s.sessions };
+        set({ words: {}, activity: { [dateKey()]: 0 }, sessions: [] });
+      },
+
+      undoReset: () => {
+        if (!resetSnapshot) return;
+        set({ ...resetSnapshot });
+        resetSnapshot = null;
+      },
+    }),
+    {
+      name: 'learning-store',
+      version: 1,
+      storage: createJSONStorage(() => AsyncStorage),
+      partialize: (s) => ({
+        goal: s.goal, language: s.language, sound: s.sound, reminders: s.reminders,
+        words: s.words, activity: s.activity, sessions: s.sessions,
+      }),
+    }
+  )
+);
+
+/* ---------- совместимый API ---------- */
+export const useLearning = () => useLearningStore();
+export const getState = useLearningStore.getState;
+export const subscribe = useLearningStore.subscribe;
+
+export function setGoal(goal) { useLearningStore.getState().setGoal(goal); }
+export function setLanguage(language) { useLearningStore.getState().setLanguage(language); }
+export function setSound(sound) { useLearningStore.getState().setSound(sound); }
+export function setReminders(reminders) { useLearningStore.getState().setReminders(reminders); }
+export function recordAnswer(wordId, remembered) { useLearningStore.getState().recordAnswer(wordId, remembered); }
+export function completeSession(session) { useLearningStore.getState().completeSession(session); }
+export function resetProgress() { useLearningStore.getState().resetProgress(); }
+export function undoReset() { useLearningStore.getState().undoReset(); }
 
 /* ------------------------------ селекторы ------------------------------- */
 export function getSetProgress(s, setId) {

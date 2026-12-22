@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
 import HomePage from '../screens/HomePage';
 import CardsPage from '../screens/CardsPage';
+import DictionaryPage from '../screens/DictionaryPage';
 import StatisticsPage from '../screens/StatisticsPage';
 import SettingsPage from '../screens/SettingsPage';
 import SignOutButton from '../components/SignOutButton';
@@ -13,6 +14,7 @@ const Tab = createBottomTabNavigator();
 const icons = {
   Home: ['home', 'home-outline'],
   Cards: ['layers', 'layers-outline'],
+  Dictionary: ['book', 'book-outline'],
   Statistics: ['stats-chart', 'stats-chart-outline'],
   Settings: ['settings', 'settings-outline'],
 };
@@ -44,6 +46,7 @@ export default function MainTabNavigator() {
       >
         <Tab.Screen name="Home" component={HomePage} options={{ title: 'Главная' }} />
         <Tab.Screen name="Cards" component={CardsPage} options={{ title: 'Карточки' }} />
+        <Tab.Screen name="Dictionary" component={DictionaryPage} options={{ title: 'Словарь' }} />
         <Tab.Screen name="Statistics" component={StatisticsPage} options={{ title: 'Статистика' }} />
         <Tab.Screen
           name="Settings"
