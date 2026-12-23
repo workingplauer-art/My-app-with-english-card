@@ -1,15 +1,8 @@
 /**
  * Backend «Разговорный клуб»: Express + SQLite.
- * Multi-device sessions: один пользователь — много активных сессий.
- * Вход с нового устройства добавляет сессию и не завершает прежние.
- * Выход удаляет только сессию текущего устройства.
- * БД в /data (постоянный диск Amvera), пароли scrypt, сессии-токены.
- *
- * Стартовый блок устойчив к:
- *  - старой схеме дня 7 (миграция с сохранением действующих токенов);
- *  - файлам БД, принадлежащим другому пользователю (root -> 1337): автопересоздание копий;
- *  - данным, оставшимся в горячем -wal (копируется вместе с основным файлом);
- *  - неработающему WAL на конкретном монтировании (fallback на журнал DELETE).
+ * Политика: ОДИН аккаунт — ОДНО устройство. Последний вход выкидывает предыдущий.
+ * Схема sessions совместима с днём 8 (id/device_info/created_at), данные не удаляются.
+ * Стартовый блок устойчив к чужим правам на файлы БД и неработающему WAL.
  */
 const path = require('node:path');
 const fs = require('node:fs');
@@ -36,10 +29,7 @@ function storageFatal(reason) {
   console.error(`[storage] процесс: uid=${process.getuid ? process.getuid() : '?'} gid=${process.getgid ? process.getgid() : '?'}`);
   console.error('[storage] ' + describe(DATA_DIR));
   for (const p of TRIO) console.error('[storage] ' + describe(p));
-  console.error('[storage] Что проверить в Amvera:');
-  console.error('[storage] 1. «Хранилище»: постоянное хранилище подключено к проекту и не заморожено.');
-  console.error('[storage] 2. «Конфигурация»: persistenceMount=/data; лучше значения из amvera.yml (Node 22, scriptName=server.js, без build.skip).');
-  console.error('[storage] 3. Если каталог /data недоступен для записи — автопочинка невозможна: обратитесь в поддержку Amvera с этим логом.');
+  console.error('[storage] Проверьте Amvera: «Хранилище» подключено; persistenceMount=/data; права на club.db*.');
   console.error('[storage] Удалять /data/club.db НЕ нужно — в нём (и в club.db-wal) аккаунты.');
   console.error('==============================================================');
   process.exit(1);
@@ -48,7 +38,6 @@ function storageFatal(reason) {
 try { fs.mkdirSync(DATA_DIR, { recursive: true }); }
 catch (e) { storageFatal(`не удалось создать каталог ${DATA_DIR}: ${e.message}`); }
 
-// Каталогу нужна запись: SQLite создаёт в нём служебные файлы журнала.
 let dirWritable = true;
 try {
   const probeFile = path.join(DATA_DIR, '.write-test');
@@ -59,12 +48,7 @@ try {
   console.warn(`[storage] Каталог ${DATA_DIR} недоступен для записи: ${e.message}`);
 }
 
-// Файлы БД читаемы, но принадлежат другому пользователю (например, root после прошлого
-// деплоя или ручного восстановления бэкапа), а каталог доступен для записи.
-// Лечение: копируем db+wal в новые файлы от имени текущего процесса и подменяем
-// оригиналы переименованием (rename требует прав только на каталог).
-// ВАЖНО: данные могут целиком лежать в -wal, поэтому копируем ОБА файла.
-// -shm не копируем — SQLite пересоздаёт его при открытии. Оригиналы сохраняем.
+// Файлы чужие (root), но каталог writable → копируем db+wal себе и подменяем rename'ом.
 function rescueFiles() {
   const stamp = Date.now();
   const tmpDb = `${DB_PATH}.rescue-${stamp}`;
@@ -87,7 +71,6 @@ function rescueFiles() {
     if (haveWal) { try { fs.chmodSync(walSrc, 0o666); } catch {} }
     console.log(`[storage] Копии созданы. Оригиналы сохранены рядом как *.root-backup-${stamp}`);
   } catch (e) {
-    // Откат: возвращаем всё как было, временные копии удаляем.
     for (const [a, b] of moves.reverse()) { try { fs.renameSync(a, b); } catch {} }
     for (const p of [tmpDb, tmpWal]) { try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {} }
     storageFatal(`не удалось пересоздать файлы БД: ${e.message}`);
@@ -100,7 +83,6 @@ if (foreignFiles) {
   if (fs.existsSync(DB_PATH)) {
     rescueFiles();
   } else {
-    // Осиротевшие -wal/-shm от удалённой БД не должны мешать созданию новой.
     for (const p of [DB_PATH + '-wal', DB_PATH + '-shm']) {
       if (fs.existsSync(p) && !canWrite(p)) {
         try { fs.renameSync(p, `${p}.root-backup-${Date.now()}`); }
@@ -115,13 +97,11 @@ try { db = new Database(DB_PATH); }
 catch (e) { storageFatal(`не удалось открыть ${DB_PATH}: ${e.message}`); }
 db.pragma('foreign_keys = ON');
 
-// Реальная проба записи: создаём и удаляем служебную таблицу в транзакции.
 const writeProbe = () => db.transaction(() => {
   db.exec('CREATE TABLE IF NOT EXISTS _write_probe (id INTEGER)');
   db.exec('DROP TABLE _write_probe');
 })();
 
-// WAL быстрее, но на некоторых монтированиях не работает — fallback на DELETE.
 let journalMode = null;
 let lastWriteError = null;
 for (const mode of ['WAL', 'DELETE']) {
@@ -136,14 +116,9 @@ for (const mode of ['WAL', 'DELETE']) {
   }
 }
 if (!journalMode) storageFatal(`SQLite не может писать в базу: ${lastWriteError ? lastWriteError.message : 'неизвестно'}`);
-
-// Переносим накопленный WAL в основной файл (гигиена после rescue/сбоя).
 try { db.pragma('wal_checkpoint(TRUNCATE)'); } catch {}
 const integrity = db.pragma('integrity_check', { simple: true });
-if (integrity !== 'ok') storageFatal(`integrity_check вернул: ${integrity}. Оригиналы сохранены в *.root-backup-* — не удаляйте их.`);
-
-// Профилактика: делаем файлы доступными на запись и другим uid (платформа может
-// снова сменить пользователя при деплое). Учебный проект на приватном диске.
+if (integrity !== 'ok') storageFatal(`integrity_check вернул: ${integrity}. Оригиналы в *.root-backup-* — не удаляйте.`);
 for (const p of TRIO) { try { if (fs.existsSync(p)) fs.chmodSync(p, 0o666); } catch {} }
 console.log(`[storage] Запись OK. journal_mode=${journalMode}, integrity=ok, каталог ${DATA_DIR}`);
 
@@ -163,8 +138,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   device_info TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions(user_id);
-CREATE INDEX IF NOT EXISTS ix_sessions_expires ON sessions(expires_at);
 CREATE TABLE IF NOT EXISTS bookings (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   topic TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'A2',
@@ -184,11 +157,9 @@ CREATE TABLE IF NOT EXISTS words (
   PRIMARY KEY (user_id, word));
 `);
 
-// --- Миграция схемы дня 7 -> multi-device (существующие данные не удаляются) ---
-db.exec('DROP INDEX IF EXISTS ux_sessions_user');
+// Если БД ещё старой схемы дня 7 (token PRIMARY KEY) — пересобираем, сохраняя токены.
 const sessionCols = db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
 if (!sessionCols.includes('id') || !sessionCols.includes('device_info') || !sessionCols.includes('created_at')) {
-  // Старая таблица (token PRIMARY KEY). Пересобираем с сохранением действующих токенов.
   db.transaction(() => {
     db.exec(`CREATE TABLE sessions_v2 (
       id TEXT PRIMARY KEY,
@@ -202,14 +173,18 @@ if (!sessionCols.includes('id') || !sessionCols.includes('device_info') || !sess
     for (const r of rows) ins.run(uid(), r.user_id, r.token, 'устройство до обновления', Math.max(0, r.expires_at - SESSION_TTL_MS), r.expires_at);
     db.exec('DROP TABLE sessions');
     db.exec('ALTER TABLE sessions_v2 RENAME TO sessions');
-    db.exec('CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions(user_id)');
-    db.exec('CREATE INDEX IF NOT EXISTS ix_sessions_expires ON sessions(expires_at)');
   })();
 }
-// Удаляются только просроченные сессии. «Дубликаты» по user_id теперь легальны.
-db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+
+// --- ПОЛИТИКА ОДНОЙ СЕССИИ (день 7): просроченные удалить, оставить последнюю на аккаунт ---
+db.exec('DROP INDEX IF EXISTS ix_sessions_user');
+db.transaction(() => {
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+  db.exec('DELETE FROM sessions WHERE rowid NOT IN (SELECT MAX(rowid) FROM sessions GROUP BY user_id)');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_sessions_user ON sessions(user_id)');
+})();
 setInterval(() => { db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now()); }, 3600e3).unref();
-console.log(`[storage] Пользователей: ${db.prepare('SELECT COUNT(*) c FROM users').get().c}, активных сессий: ${db.prepare('SELECT COUNT(*) c FROM sessions WHERE expires_at > ?').get(Date.now()).c}`);
+console.log(`[storage] Режим: ОДНА сессия на аккаунт. Пользователей: ${db.prepare('SELECT COUNT(*) c FROM users').get().c}, сессий: ${db.prepare('SELECT COUNT(*) c FROM sessions').get().c}`);
 
 const STATUSES = ['new', 'confirmed', 'attended', 'cancelled'];
 const PRIORITIES = ['low', 'normal', 'high'];
@@ -233,9 +208,12 @@ function issue(u, info = '') {
   const token = crypto.randomBytes(32).toString('hex');
   const id = uid();
   const createdAt = Date.now();
-  // Multi-device: прежние сессии пользователя НЕ удаляются — добавляется новая запись.
-  db.prepare('INSERT INTO sessions (id,user_id,token,device_info,created_at,expires_at) VALUES (?,?,?,?,?,?)')
-    .run(id, u.id, token, String(info).slice(0, 200), createdAt, createdAt + SESSION_TTL_MS);
+  // Один пользователь — одна действующая сессия; замена атомарна.
+  db.transaction(() => {
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+    db.prepare('INSERT INTO sessions (id,user_id,token,device_info,created_at,expires_at) VALUES (?,?,?,?,?,?)')
+      .run(id, u.id, token, String(info).slice(0, 200), createdAt, createdAt + SESSION_TTL_MS);
+  })();
   return { token, sessionId: id, user: publicUser(u) };
 }
 
@@ -252,7 +230,7 @@ app.use((req, res, next) => {
 function auth(req, res, next) {
   const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const row = db.prepare('SELECT s.id AS session_id, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?').get(token, Date.now());
-  if (!row) return res.status(401).json({ error: 'Сессия недействительна или истекла. Войдите снова.' });
+  if (!row) return res.status(401).json({ error: 'Сессия завершена: выполнен вход на другом устройстве или истёк срок. Войдите снова.' });
   req.user = row;
   req.sessionId = row.session_id;
   req.sessionToken = token;
@@ -289,7 +267,7 @@ function normalize(b) {
 }
 
 app.get('/api/health', (_req, res) => res.json({
-  ok: true, service: 'club-api',
+  ok: true, service: 'club-api', mode: 'single-device',
   users: db.prepare('SELECT COUNT(*) c FROM users').get().c,
   sessions: db.prepare('SELECT COUNT(*) c FROM sessions WHERE expires_at > ?').get(Date.now()).c,
   journal: journalMode,
@@ -311,26 +289,22 @@ app.post('/api/auth/signup', (req, res) => {
   res.json(session);
 });
 
-// POST /api/auth/signin (алиас /api/auth/login): новая сессия, прежние не трогаются.
 const signin = (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (!u || !checkPassword(String(req.body?.password || ''), u.pass)) return res.status(401).json({ error: 'Неверная почта или пароль.' });
-  db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?').run(u.id, Date.now());
   res.json(issue(u, deviceInfo(req)));
 };
 app.post('/api/auth/signin', signin);
 app.post('/api/auth/login', signin);
 
-// POST /api/auth/signout (алиас /api/auth/logout): удаляется ТОЛЬКО текущая сессия.
 const signout = (req, res) => {
   db.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ?').run(req.sessionId, req.user.id);
-  res.json({ ok: true, sessionId: req.sessionId });
+  res.json({ ok: true });
 };
 app.post('/api/auth/signout', auth, signout);
 app.post('/api/auth/logout', auth, signout);
 
-// Список активных сессий текущего пользователя (без токенов).
 app.get('/api/auth/sessions', auth, (req, res) => {
   const rows = db.prepare('SELECT id, device_info, created_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC').all(req.user.id, Date.now());
   res.json(rows.map((r) => ({ id: r.id, deviceInfo: r.device_info, createdAt: r.created_at, expiresAt: r.expires_at, current: r.id === req.sessionId })));
