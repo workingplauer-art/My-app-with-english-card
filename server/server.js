@@ -1,9 +1,3 @@
-/**
- * Backend «Разговорный клуб»: Express + SQLite.
- * Политика: ОДИН аккаунт — ОДНО устройство. Последний вход выкидывает предыдущий.
- * Схема sessions совместима с днём 8 (id/device_info/created_at), данные не удаляются.
- * Стартовый блок устойчив к чужим правам на файлы БД и неработающему WAL.
- */
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
@@ -176,7 +170,7 @@ if (!sessionCols.includes('id') || !sessionCols.includes('device_info') || !sess
   })();
 }
 
-// --- ПОЛИТИКА ОДНОЙ СЕССИИ (день 7): просроченные удалить, оставить последнюю на аккаунт ---
+// --- ПОЛИТИКА ОДНОЙ СЕССИИ: просроченные удалить, активную сессию сохранить ---
 db.exec('DROP INDEX IF EXISTS ix_sessions_user');
 db.transaction(() => {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
@@ -208,13 +202,30 @@ function issue(u, info = '') {
   const token = crypto.randomBytes(32).toString('hex');
   const id = uid();
   const createdAt = Date.now();
-  // Один пользователь — одна действующая сессия; замена атомарна.
-  db.transaction(() => {
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+
+  // Проверка и создание сессии выполняются одной транзакцией.
+  // Если у пользователя уже есть действующая сессия, не заменяем её:
+  // второй вход получит понятный ответ, а первое устройство останется в аккаунте.
+  return db.transaction(() => {
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?')
+      .run(u.id, createdAt);
+
+    const activeSession = db.prepare(
+      'SELECT device_info, created_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > ?'
+    ).get(u.id, createdAt);
+
+    if (activeSession) {
+      return {
+        conflict: true,
+        message: 'Этот аккаунт уже открыт на другом устройстве. Сначала выйдите там из аккаунта.'
+      };
+    }
+
     db.prepare('INSERT INTO sessions (id,user_id,token,device_info,created_at,expires_at) VALUES (?,?,?,?,?,?)')
       .run(id, u.id, token, String(info).slice(0, 200), createdAt, createdAt + SESSION_TTL_MS);
+
+    return { token, sessionId: id, user: publicUser(u) };
   })();
-  return { token, sessionId: id, user: publicUser(u) };
 }
 
 const app = express();
@@ -230,7 +241,7 @@ app.use((req, res, next) => {
 function auth(req, res, next) {
   const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const row = db.prepare('SELECT s.id AS session_id, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?').get(token, Date.now());
-  if (!row) return res.status(401).json({ error: 'Сессия завершена: выполнен вход на другом устройстве или истёк срок. Войдите снова.' });
+  if (!row) return res.status(401).json({ error: 'Сессия завершена: выполнен выход из аккаунта или истёк срок. Войдите снова.' });
   req.user = row;
   req.sessionId = row.session_id;
   req.sessionToken = token;
@@ -293,7 +304,11 @@ const signin = (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (!u || !checkPassword(String(req.body?.password || ''), u.pass)) return res.status(401).json({ error: 'Неверная почта или пароль.' });
-  res.json(issue(u, deviceInfo(req)));
+  const session = issue(u, deviceInfo(req));
+  if (session.conflict) {
+    return res.status(409).json({ error: session.message, code: 'ACCOUNT_ALREADY_IN_USE' });
+  }
+  res.json(session);
 };
 app.post('/api/auth/signin', signin);
 app.post('/api/auth/login', signin);
