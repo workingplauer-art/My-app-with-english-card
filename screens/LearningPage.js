@@ -48,9 +48,25 @@ export default function LearningPage({ navigation, route }) {
     lock.current = false;
   }, [index, flipped]);
 
-  useEffect(() => {
-    if (store.sound && word?.en) speak(word.en);
-  }, [index]);
+useEffect(() => {
+  let active = true;
+
+  setSpeechNote(false);
+
+  if (store.sound && word?.en) {
+    speak(word.en, 'en-US', () => {
+      if (active) setSpeechNote(true);
+    }).then((started) => {
+      if (!started && active) {
+        setSpeechNote(true);
+      }
+    });
+  }
+
+  return () => {
+    active = false;
+  };
+}, [index, store.sound, word?.en]);
 
   const pulse = () => {
     fade.setValue(0);
@@ -195,9 +211,19 @@ export default function LearningPage({ navigation, route }) {
                   size="sm"
                   leftIcon="volume-high-outline"
                   style={{ marginTop: 20 }}
-                  onPress={() => {
-                    if (!speak(word.en)) setSpeechNote(true);
-                  }}
+                  onPress={async () => {
+  setSpeechNote(false);
+
+  const started = await speak(
+    word.en,
+    'en-US',
+    () => setSpeechNote(true)
+  );
+
+  if (!started) {
+    setSpeechNote(true);
+  }
+}}
                 />
                 {speechNote && (
                   <Text style={s.note}>
