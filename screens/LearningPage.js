@@ -1,19 +1,16 @@
-/**
- * Тренировка по скетчу: прогресс i/N, карточка (лицо: слово + транскрипция +
- * «Послушать»; оборот: перевод + пример), «Показать перевод», «Не помню» / «Помню».
- * Ответы пишутся в learningStore сразу; в конце — переход на «Итоги».
- * Выход посреди сессии — через подтверждение (AppModal).
- */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet,
+  Text, View, Animated, Easing, Platform
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppButton from '../components/ui/AppButton';
 import AppCard from '../components/ui/AppCard';
-import StatusBadge from '../components/ui/StatusBadge';
 import AppModal from '../components/ui/AppModal';
-import { getSet, SETS, getTranslation, getExampleTranslation } from '../data/sets';
-import { useLearning, recordAnswer, completeSession } from '../store/learningStore';
+import { useLearning, recordAnswer } from '../store/learningStore';
+import { recordLearningAnswerRequest } from '../api/randomCardsApi';
 import { speak } from '../utils/speech';
 import { colors } from '../constants/colors';
 
@@ -21,52 +18,71 @@ const NATIVE = Platform.OS !== 'web';
 
 export default function LearningPage({ navigation, route }) {
   const store = useLearning();
-  const set = getSet(route.params?.setId) || SETS[0];
-  const isRepeat = !!route.params?.onlyIds;
-  const queue = useMemo(() => {
-    const ids = route.params?.onlyIds;
-    return ids ? set.words.filter((w) => ids.includes(w.id)) : set.words;
-  }, []); // очередь фиксируется на старте сессии
-
+  const words = Array.isArray(route.params?.dynamicWords) ? route.params.dynamicWords : [];
+  const difficulty = route.params?.difficulty || 'easy';
+  const title = route.params?.setTitle || 'Тренировка';
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
-  const [answers, setAnswers] = useState({ remembered: [], forgot: [] });
+  const [saving, setSaving] = useState(false);
   const [exitVisible, setExitVisible] = useState(false);
   const [speechNote, setSpeechNote] = useState(false);
-  const fade = useRef(new Animated.Value(1)).current;
+  const [rememberedCount, setRememberedCount] = useState(0);
+  const [forgotCount, setForgotCount] = useState(0);
   const lock = useRef(false);
+  const fade = useRef(new Animated.Value(1)).current;
+  const word = words[index];
 
-  const word = queue[index];
-
-  useEffect(() => { lock.current = false; }, [index, flipped]);
-  useEffect(() => () => fade.stopAnimation(), [fade]);
   useEffect(() => {
-    // Автопроизношение нового слова, если звук включён (web — сразу работает).
+    lock.current = false;
+  }, [index, flipped]);
+
+  useEffect(() => {
     if (store.sound && word) speak(word.en);
   }, [index]);
 
   const pulse = () => {
     fade.setValue(0);
-    Animated.timing(fade, { toValue: 1, duration: 240, easing: Easing.out(Easing.quad), useNativeDriver: NATIVE }).start();
+    Animated.timing(fade, {
+      toValue: 1, duration: 220, easing: Easing.out(Easing.quad),
+      useNativeDriver: NATIVE
+    }).start();
   };
-  const flip = () => { setFlipped(true); pulse(); };
 
-  const answer = (remembered) => {
-    if (lock.current || !word) return;
+  const answer = async (remembered) => {
+    if (lock.current || saving || !word) return;
     lock.current = true;
-    recordAnswer(word.id, remembered);
-    const next = {
-      remembered: remembered ? [...answers.remembered, word.id] : answers.remembered,
-      forgot: remembered ? answers.forgot : [...answers.forgot, word.id],
-    };
-    setAnswers(next);
-    if (index + 1 < queue.length) {
-      setFlipped(false);
-      setIndex(index + 1);
-      pulse();
-    } else {
-      completeSession({ setId: set.id, total: queue.length, remembered: next.remembered.length, forgot: next.forgot.length, repeat: isRepeat });
-      navigation.replace('Results', { setId: set.id, rememberedIds: next.remembered, forgotIds: next.forgot, total: queue.length, repeat: isRepeat });
+    setSaving(true);
+    try {
+      const result = await recordLearningAnswerRequest(word.en, difficulty, remembered);
+      if (!result.ok) {
+        lock.current = false;
+        Alert.alert('Не удалось сохранить ответ', result.error || 'Проверьте соединение и повторите.');
+        return;
+      }
+
+      // Локальное состояние обновляется только после подтверждения сервера.
+      recordAnswer(word.id, remembered);
+      if (remembered) setRememberedCount((value) => value + 1);
+      else setForgotCount((value) => value + 1);
+
+      if (index + 1 < words.length) {
+        setFlipped(false);
+        setIndex((value) => value + 1);
+        pulse();
+      } else {
+        const finalRemembered = rememberedCount + (remembered ? 1 : 0);
+        const finalForgot = forgotCount + (remembered ? 0 : 1);
+        Alert.alert(
+          'Тренировка завершена',
+          `Помню: ${finalRemembered}\nНе помню: ${finalForgot}\nОтветы сохранены.`,
+          [{ text: 'Готово', onPress: () => navigation.popToTop() }]
+        );
+      }
+    } catch (e) {
+      lock.current = false;
+      Alert.alert('Ошибка', e?.message || 'Не удалось сохранить ответ.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -75,96 +91,90 @@ export default function LearningPage({ navigation, route }) {
     else setExitVisible(true);
   };
 
-  const cardAnim = {
-    opacity: fade,
-    transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
-  };
+  if (!words.length) {
+    return (
+      <SafeAreaView style={s.empty}>
+        <Text style={s.emptyText}>Карточки не переданы. Вернитесь и выберите сложность.</Text>
+        <AppButton title="Назад" onPress={() => navigation.goBack()} />
+      </SafeAreaView>
+    );
+  }
+
+  const translation = word?.ru || word?.definition || 'Перевод пока недоступен';
+  const progress = Math.round(((index + 1) / words.length) * 100);
 
   return (
-    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: colors.BACKGROUND }}>
+    <SafeAreaView edges={['top', 'bottom']} style={s.container}>
       <View style={s.header}>
-        <Pressable onPress={requestExit} hitSlop={12} accessibilityRole="button" accessibilityLabel="Назад" style={{ padding: 4 }}>
+        <Pressable onPress={requestExit} hitSlop={12} style={{ padding: 5 }}>
           <Ionicons name="chevron-back" size={26} color={colors.PRIMARY} />
         </Pressable>
         <Text style={s.headerTitle}>Тренировка</Text>
         <View style={{ width: 34 }} />
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 28 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        {!word ? (
-          <AppCard style={{ alignItems: 'center', paddingVertical: 28 }}>
-            <Text style={s.hintTitle}>Нет слов для повторения</Text>
-            <AppButton title="Назад к набору" variant="outline" onPress={() => navigation.goBack()} style={{ marginTop: 14 }} />
-          </AppCard>
-        ) : (
-          <>
-            <AppCard style={{ padding: 14 }}>
-              <View style={s.progressRow}>
-                <Text style={s.progressTitle}>{set.title}</Text>
-                <Text style={s.progressCount}>{index + 1} / {queue.length}</Text>
-              </View>
-              <View style={s.bar}><View style={[s.fill, { width: `${Math.round(((index + 1) / queue.length) * 100)}%` }]} /></View>
-            </AppCard>
+      <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+        <AppCard style={{ padding: 14 }}>
+          <View style={s.progressRow}>
+            <Text style={s.progressTitle}>{title}</Text>
+            <Text style={s.progressCount}>{index + 1} / {words.length}</Text>
+          </View>
+          <View style={s.bar}><View style={[s.fill, { width: `${progress}%` }]} /></View>
+        </AppCard>
 
-            <AppCard style={s.flashcard}>
-              <Animated.View style={[{ alignItems: 'center', width: '100%' }, cardAnim]}>
-                {!flipped ? (
-                  <>
-                    <StatusBadge status="info" label="английский" uppercase size="sm" />
-                    <Text style={s.term}>{word.en}</Text>
-                    <Text style={s.ipa}>{word.ipa}</Text>
-                    <AppButton
-                      title="Послушать" variant="secondary" size="sm" fullWidth={false} leftIcon="volume-high-outline"
-                      style={{ marginTop: 22 }}
-                      onPress={() => { if (!speak(word.en)) setSpeechNote(true); }}
-                    />
-                    {speechNote && <Text style={s.speechNote}>Озвучка доступна в web-версии</Text>}
-                  </>
-                ) : (
-                  <>
-                    <StatusBadge status="info" label="перевод" uppercase size="sm" />
-                    <Text style={[s.translation, getTranslation(word, store.language).length > 14 && { fontSize: 28 }]}>
-                      {getTranslation(word, store.language)}
-                    </Text>
-                    <Text style={s.ipa}>{word.en}  {word.ipa}</Text>
-                    <View style={s.cardDivider} />
-                    <Text style={s.example}>{word.ex}</Text>
-                    <Text style={s.exampleTr}>{getExampleTranslation(word, store.language)}</Text>
-                  </>
-                )}
-              </Animated.View>
-            </AppCard>
-
-            <AppCard tone="soft" noBorder style={{ marginTop: 16 }}>
-              <Text style={s.hintTitle}>{flipped ? 'Удалось вспомнить слово?' : 'Вспомните перевод'}</Text>
-              <Text style={s.hintText}>
-                {flipped
-                  ? 'Слова, которые не вспомнили, можно повторить после тренировки.'
-                  : 'Попробуйте ответить сами, затем переверните карточку.'}
-              </Text>
-            </AppCard>
-
+        <AppCard style={s.flashcard}>
+          <Animated.View style={{
+            alignItems: 'center', width: '100%', opacity: fade,
+            transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }]
+          }}>
             {!flipped ? (
-              <AppButton title="Показать перевод" size="lg" onPress={flip} style={{ marginTop: 16 }} />
+              <>
+                <Text style={s.kicker}>АНГЛИЙСКОЕ СЛОВО</Text>
+                <Text style={s.term}>{word.en}</Text>
+                {!!word.ipa && <Text style={s.ipa}>{word.ipa}</Text>}
+                <AppButton
+                  title="Послушать" variant="secondary" size="sm"
+                  leftIcon="volume-high-outline" style={{ marginTop: 20 }}
+                  onPress={() => { if (!speak(word.en)) setSpeechNote(true); }}
+                />
+                {speechNote && <Text style={s.note}>Озвучка может быть недоступна на этом устройстве.</Text>}
+              </>
             ) : (
-              <View style={s.answerRow}>
-                <AppButton title="Не помню" size="lg" variant="outline" leftIcon="close" style={{ flex: 1 }} onPress={() => answer(false)} />
-                <AppButton title="Помню" size="lg" leftIcon="checkmark" style={{ flex: 1 }} onPress={() => answer(true)} />
-              </View>
+              <>
+                <Text style={s.kicker}>ПЕРЕВОД / ЗНАЧЕНИЕ</Text>
+                <Text style={s.translation}>{translation}</Text>
+                {!!word.definition && !!word.ru && (
+                  <Text style={s.definition}>{word.definition}</Text>
+                )}
+                {!!word.ex && <Text style={s.example}>{word.ex}</Text>}
+                {!!word.partOfSpeech && <Text style={s.ipa}>{word.partOfSpeech}</Text>}
+              </>
             )}
-          </>
+          </Animated.View>
+        </AppCard>
+
+        {!flipped ? (
+          <AppButton title="Показать перевод" size="lg" onPress={() => { setFlipped(true); pulse(); }} style={{ marginTop: 16 }} />
+        ) : (
+          <View style={s.answerRow}>
+            <AppButton title="Не помню" size="lg" variant="outline" leftIcon="close"
+              style={{ flex: 1 }} disabled={saving} onPress={() => answer(false)} />
+            <AppButton title="Помню" size="lg" leftIcon="checkmark"
+              style={{ flex: 1 }} disabled={saving} onPress={() => answer(true)} />
+          </View>
         )}
+        {saving && <ActivityIndicator style={{ marginTop: 14 }} color={colors.PRIMARY} />}
       </ScrollView>
 
       <AppModal
         visible={exitVisible}
         onClose={() => setExitVisible(false)}
         title="Прервать тренировку?"
-        message="Результат этой сессии не будет сохранён в итогах."
+        message="Уже отправленные ответы останутся в статистике. Неотвеченные карточки не учитываются."
         icon="alert-circle" iconColor={colors.ERROR} iconBg={colors.CORAL_SOFT}
         actions={[
           { title: 'Продолжить', variant: 'outline' },
-          { title: 'Выйти', variant: 'danger', onPress: () => navigation.goBack() },
+          { title: 'Выйти', variant: 'danger', onPress: () => navigation.goBack() }
         ]}
       />
     </SafeAreaView>
@@ -172,22 +182,24 @@ export default function LearningPage({ navigation, route }) {
 }
 
 const s = StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.BACKGROUND },
+  empty: { flex: 1, backgroundColor: colors.BACKGROUND, justifyContent: 'center', padding: 24, gap: 16 },
+  emptyText: { color: colors.TEXT, textAlign: 'center', fontSize: 16 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10 },
   headerTitle: { fontSize: 17, fontWeight: '700', color: colors.PRIMARY },
+  content: { padding: 20, paddingBottom: 30 },
   progressRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   progressTitle: { fontSize: 14, fontWeight: '600', color: colors.TEXT },
   progressCount: { fontSize: 14, fontWeight: '700', color: colors.PRIMARY },
-  bar: { height: 6, borderRadius: 6, backgroundColor: colors.CARD, overflow: 'hidden' },
+  bar: { height: 6, borderRadius: 6, backgroundColor: colors.BORDER, overflow: 'hidden' },
   fill: { height: '100%', backgroundColor: colors.PRIMARY, borderRadius: 6 },
   flashcard: { minHeight: 340, alignItems: 'center', justifyContent: 'center', paddingVertical: 32, marginTop: 16 },
-  term: { fontSize: 44, fontWeight: '800', color: colors.PRIMARY_DEEP, marginTop: 18, textAlign: 'center' },
-  translation: { fontSize: 40, fontWeight: '800', color: colors.PRIMARY_DEEP, marginTop: 18, textAlign: 'center' },
-  ipa: { fontSize: 16, color: colors.TEXT_MUTED, marginTop: 8, textAlign: 'center' },
-  cardDivider: { width: '70%', height: 1, backgroundColor: colors.BORDER, marginVertical: 18 },
-  example: { fontSize: 16, fontWeight: '600', color: colors.TEXT, textAlign: 'center' },
-  exampleTr: { fontSize: 14, color: colors.TEXT_MUTED, marginTop: 6, textAlign: 'center' },
-  hintTitle: { fontSize: 14, fontWeight: '700', color: colors.PRIMARY_DEEP },
-  hintText: { fontSize: 13, lineHeight: 19, color: colors.TEXT_MUTED, marginTop: 4 },
+  kicker: { fontSize: 12, fontWeight: '800', letterSpacing: 1, color: colors.PRIMARY },
+  term: { fontSize: 42, fontWeight: '800', color: colors.PRIMARY_DEEP, marginTop: 18, textAlign: 'center' },
+  translation: { fontSize: 30, fontWeight: '800', color: colors.PRIMARY_DEEP, marginTop: 18, textAlign: 'center' },
+  definition: { fontSize: 15, lineHeight: 22, color: colors.TEXT, marginTop: 16, textAlign: 'center' },
+  ipa: { fontSize: 15, color: colors.TEXT_MUTED, marginTop: 10, textAlign: 'center' },
+  example: { fontSize: 15, color: colors.TEXT, marginTop: 20, textAlign: 'center' },
+  note: { fontSize: 12, color: colors.TEXT_MUTED, marginTop: 10 },
   answerRow: { flexDirection: 'row', gap: 12, marginTop: 16 },
-  speechNote: { fontSize: 12, color: colors.TEXT_MUTED, marginTop: 10 },
 });
