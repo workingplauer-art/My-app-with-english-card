@@ -1,3 +1,5 @@
+const { FALLBACK_WORDS } = require('./fallbackWords');
+
 const TOPICS = [
   'daily life', 'education', 'technology', 'travel', 'work',
   'food', 'nature', 'communication', 'science', 'health'
@@ -44,7 +46,8 @@ function suitable(candidate, level) {
 
 async function details(word) {
   const entries = await getJson(
-    `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`
+    `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`,
+    6500
   );
   const entry = Array.isArray(entries) ? entries[0] : null;
   if (!entry || !Array.isArray(entry.meanings)) return null;
@@ -57,12 +60,12 @@ async function details(word) {
   try {
     const translated = await getJson(
       `https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=en%7Cru`,
-      6000
+      3500
     );
     const value = translated?.responseData?.translatedText || '';
     if (/[а-яё]/i.test(value) && value.length < 160) ru = value;
   } catch {
-    // Перевод необязателен. Определение на английском остаётся доступным.
+    // Перевод необязателен: английское определение всё равно будет показано.
   }
 
   return {
@@ -87,7 +90,7 @@ async function mapLimit(list, limit, worker) {
         const value = await worker(list[index]);
         if (value) output.push(value);
       } catch {
-        // Пропускаем одно слово, если внешний словарь его не знает.
+        // Ошибка одного слова не отменяет всю подборку.
       }
     }
   });
@@ -95,53 +98,79 @@ async function mapLimit(list, limit, worker) {
   return output;
 }
 
+function getFallbackWords(config, count, exclude = []) {
+  const excluded = new Set(exclude.map((word) => String(word).toLowerCase()));
+  return shuffle(FALLBACK_WORDS.filter((item) =>
+    item.en.length >= config.min &&
+    item.en.length <= config.max &&
+    !excluded.has(item.en.toLowerCase())
+  )).slice(0, count);
+}
+
 async function randomCardsHandler(req, res) {
+  const difficulty = String(req.query.level || 'easy').toLowerCase();
+  const config = LEVELS[difficulty];
+  if (!config) {
+    return res.status(400).json({ error: 'Уровень должен быть easy, medium или hard.' });
+  }
+
+  const requested = Number(req.query.count);
+  const count = Number.isFinite(requested)
+    ? Math.max(1, Math.min(15, Math.floor(requested)))
+    : config.count;
+
+  const topic = TOPICS[Math.floor(Math.random() * TOPICS.length)];
+  let onlineWords = [];
+  let onlineError = '';
+
+  // Источник 1: Datamuse — подбор кандидатов по теме.
+  // Источник 2: Free Dictionary API — определения, IPA и примеры.
+  // Источник 3: MyMemory — необязательный перевод на русский.
+  // Резерв: локальный словарь server/fallbackWords.js, без внешнего интернета.
   try {
-    const difficulty = String(req.query.level || 'easy').toLowerCase();
-    const config = LEVELS[difficulty];
-    if (!config) {
-      return res.status(400).json({ error: 'Уровень должен быть easy, medium или hard.' });
-    }
-
-    const requested = Number(req.query.count);
-    const count = Number.isFinite(requested)
-      ? Math.max(1, Math.min(15, Math.floor(requested)))
-      : config.count;
-
-    const topic = TOPICS[Math.floor(Math.random() * TOPICS.length)];
     const candidates = await getJson(
-      `https://api.datamuse.com/words?topics=${encodeURIComponent(topic)}&md=s&max=500`
+      `https://api.datamuse.com/words?topics=${encodeURIComponent(topic)}&md=s&max=500`,
+      8000
     );
 
     const selected = shuffle(
       (Array.isArray(candidates) ? candidates : []).filter((item) => suitable(item, config))
-    ).slice(0, Math.min(count * 3, 45));
+    ).slice(0, Math.min(count, 15));
 
-    if (!selected.length) {
-      return res.status(502).json({ error: 'Слова не найдены. Попробуйте ещё раз.' });
+    if (selected.length) {
+      onlineWords = await mapLimit(selected, 8, (item) => details(item.word));
     }
-
-    const resolved = await mapLimit(selected, 5, (item) => details(item.word));
-    const unique = [...new Map(resolved.map((word) => [word.en.toLowerCase(), word])).values()]
-      .slice(0, count);
-
-    if (!unique.length) {
-      return res.status(502).json({ error: 'Словарь временно не вернул определения.' });
-    }
-
-    res.json({
-      level: difficulty,
-      requested: count,
-      returned: unique.length,
-      topic,
-      words: unique
-    });
   } catch (error) {
-    console.error('[random-cards]', error.message);
-    res.status(502).json({
-      error: 'Не удалось получить слова из внешнего словаря. Проверьте подключение и повторите.'
+    onlineError = error?.message || 'Внешний источник недоступен';
+    console.warn('[random-cards] внешний словарь недоступен:', onlineError);
+  }
+
+  const uniqueOnline = [...new Map(
+    onlineWords.map((word) => [word.en.toLowerCase(), word])
+  ).values()].slice(0, count);
+
+  const missing = Math.max(0, count - uniqueOnline.length);
+  const fallback = missing
+    ? getFallbackWords(config, missing, uniqueOnline.map((word) => word.en))
+    : [];
+
+  const words = [...uniqueOnline, ...fallback].slice(0, count);
+  if (!words.length) {
+    return res.status(503).json({
+      error: 'Сейчас не удалось подготовить карточки. Проверьте подключение к серверу и повторите.'
     });
   }
+
+  res.json({
+    level: difficulty,
+    requested: count,
+    returned: words.length,
+    topic,
+    source: uniqueOnline.length && fallback.length
+      ? 'mixed'
+      : uniqueOnline.length ? 'external' : 'local-fallback',
+    words
+  });
 }
 
 module.exports = { randomCardsHandler };

@@ -1,10 +1,29 @@
-
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import AppCard from '../components/ui/AppCard';
 import AppButton from '../components/ui/AppButton';
 import { colors } from '../constants/colors';
 import { fetchLearningStatsRequest } from '../api/randomCardsApi';
+
+function makeUtcDayKey(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function makeLastSevenDays() {
+  const today = new Date();
+  const result = [];
+  for (let offset = 6; offset >= 0; offset--) {
+    const date = new Date(Date.UTC(
+      today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - offset
+    ));
+    result.push({
+      day: makeUtcDayKey(date),
+      label: date.toLocaleDateString('ru-RU', { weekday: 'short', timeZone: 'UTC' }),
+      today: offset === 0
+    });
+  }
+  return result;
+}
 
 export default function StatisticsPage() {
   const [stats, setStats] = useState(null);
@@ -32,6 +51,18 @@ export default function StatisticsPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  const weekRows = useMemo(() => {
+    const answerMap = new Map(
+      (Array.isArray(stats?.week) ? stats.week : [])
+        .map((item) => [item.day, Number(item.answers) || 0])
+    );
+    return makeLastSevenDays().map((day) => ({
+      ...day,
+      answers: answerMap.get(day.day) || 0
+    }));
+  }, [stats]);
+  const maxWeek = Math.max(1, ...weekRows.map((item) => item.answers));
+
   return (
     <ScrollView style={s.container} contentContainerStyle={s.content}>
       <Text style={s.title}>Статистика</Text>
@@ -45,7 +76,10 @@ export default function StatisticsPage() {
         </AppCard>
       ) : (
         <>
-          <Text style={s.caption}>Показаны только ответы, сохранённые сервером.</Text>
+          <Text style={s.caption}>
+            Показаны ответы, которые сервер успешно сохранил.
+          </Text>
+
           <View style={s.grid}>
             <AppCard style={s.statCard}>
               <Text style={s.number}>{stats?.totalAnswers || 0}</Text>
@@ -64,16 +98,58 @@ export default function StatisticsPage() {
               <Text style={s.label}>Ответов сегодня</Text>
             </AppCard>
           </View>
+
           <AppCard style={{ marginTop: 14 }}>
             <Text style={s.section}>Сегодня</Text>
             <Text style={s.today}>
               Вспомнил: {stats?.todayRemembered || 0} из {stats?.todayAnswers || 0}
             </Text>
             {(stats?.totalAnswers || 0) === 0 && (
-              <Text style={s.empty}>Пока нет занятий. Пройдите тренировку, и здесь появятся реальные результаты.</Text>
+              <Text style={s.empty}>
+                Пока нет занятий. Пройдите тренировку, и здесь появятся реальные результаты.
+              </Text>
             )}
           </AppCard>
-          <AppButton title="Обновить статистику" variant="outline" onPress={load} style={{ marginTop: 16 }} />
+
+          <AppCard style={{ marginTop: 14 }}>
+            <View style={s.weekHeader}>
+              <Text style={s.section}>Последние 7 дней</Text>
+              <Text style={s.weekHint}>Ответы</Text>
+            </View>
+            <View style={s.chart}>
+              {weekRows.map((item) => {
+                const height = item.answers > 0
+                  ? Math.max(7, Math.round((item.answers / maxWeek) * 104))
+                  : 3;
+                return (
+                  <View key={item.day} style={s.dayColumn}>
+                    <Text style={s.dayValue}>{item.answers}</Text>
+                    <View style={s.barArea}>
+                      <View style={[
+                        s.dayBar,
+                        { height },
+                        item.today && s.dayBarToday,
+                        item.answers === 0 && s.dayBarEmpty
+                      ]} />
+                    </View>
+                    <Text style={[s.dayLabel, item.today && s.dayLabelToday]}>
+                      {item.label}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+            <Text style={s.chartNote}>
+              Даты недельного графика группируются сервером по UTC.
+            </Text>
+          </AppCard>
+
+          <AppButton
+            title="Обновить статистику"
+            variant="outline"
+            onPress={load}
+            style={{ marginTop: 16 }}
+          />
         </>
       )}
     </ScrollView>
@@ -92,5 +168,17 @@ const s = StyleSheet.create({
   section: { fontSize: 17, fontWeight: '700', color: colors.TEXT },
   today: { fontSize: 15, color: colors.TEXT, marginTop: 10 },
   empty: { fontSize: 13, lineHeight: 19, color: colors.TEXT_MUTED, marginTop: 12 },
-  error: { fontSize: 14, color: colors.ERROR }
+  error: { fontSize: 14, color: colors.ERROR },
+  weekHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  weekHint: { fontSize: 12, color: colors.TEXT_MUTED },
+  chart: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 16 },
+  dayColumn: { flex: 1, alignItems: 'center' },
+  dayValue: { fontSize: 11, color: colors.TEXT_MUTED, marginBottom: 5 },
+  barArea: { height: 108, justifyContent: 'flex-end', alignItems: 'center' },
+  dayBar: { width: 16, borderRadius: 7, backgroundColor: colors.PRIMARY },
+  dayBarToday: { backgroundColor: colors.PRIMARY_DEEP },
+  dayBarEmpty: { backgroundColor: colors.BORDER },
+  dayLabel: { fontSize: 11, color: colors.TEXT_MUTED, marginTop: 8, textTransform: 'lowercase' },
+  dayLabelToday: { color: colors.PRIMARY_DEEP, fontWeight: '800' },
+  chartNote: { fontSize: 11, color: colors.TEXT_MUTED, marginTop: 12 }
 });
